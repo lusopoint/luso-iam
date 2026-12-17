@@ -60,6 +60,9 @@ func TestRegister(t *testing.T) {
 		{"manifest", "/account/manifest.webmanifest", http.StatusOK, "{}", "no-store", "application/manifest+json"},
 		{"missing asset", "/account/assets/gone.js", http.StatusNotFound, "", "", ""},
 		{"unknown api", "/account/v1/nope", http.StatusNotFound, `"code":"not_found"`, "", "application/json"},
+		{"api root", "/account/v1", http.StatusNotFound, `"code":"not_found"`, "", "application/json"},
+		{"api root with slash", "/account/v1/", http.StatusNotFound, `"code":"not_found"`, "", "application/json"},
+		{"route that only starts like the api", "/account/v1x", http.StatusOK, "app shell", "no-store", ""},
 	}
 
 	for _, tc := range cases {

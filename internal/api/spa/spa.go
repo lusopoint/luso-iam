@@ -50,7 +50,7 @@ const index = "index.html"
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// unknown API routes under the app's prefix answer JSON, never the HTML shell
-	if strings.HasPrefix(r.URL.Path, appPrefix+"v1/") {
+	if r.URL.Path == appPrefix+"v1" || strings.HasPrefix(r.URL.Path, appPrefix+"v1/") {
 		writeNotFoundJSON(w)
 		return
 	}
