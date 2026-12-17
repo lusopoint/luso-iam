@@ -48,6 +48,26 @@ func (s *Store) UpsertCredential(ctx context.Context, userID pgtype.UUID, passwo
 	return nil
 }
 
+// ReplacePasswordHash swaps the password hash only if the stored hash is still expectedHash\
+// the one the caller verified the current password against resets failed_attempts and locked_until like UpsertCredential
+// returns ErrNotFound when no row matches: the user has no credential or the password was changed since it was read
+func (s *Store) ReplacePasswordHash(ctx context.Context, userID pgtype.UUID, expectedHash, newHash string) error {
+	q := `UPDATE user_credentials SET
+	          password_hash = $3,
+	          password_changed_at = now(),
+	          failed_attempts = 0,
+	          locked_until = NULL
+	      WHERE user_id = $1 AND password_hash = $2`
+	tag, err := s.pool.Exec(ctx, q, userID, expectedHash, newHash)
+	if err != nil {
+		return fmt.Errorf("replace password hash: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // IncrementFailedAttempts atomically bumps the failure counter
 func (s *Store) IncrementFailedAttempts(ctx context.Context, userID pgtype.UUID) (int32, error) {
 	var n int32

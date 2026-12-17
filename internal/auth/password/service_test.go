@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -180,5 +181,69 @@ func TestChangePassword_ClearsFailureCounter(t *testing.T) {
 	}
 	if cred.FailedAttempts != 0 || cred.LockedUntil != nil {
 		t.Errorf("failed_attempts = %d, locked_until = %v; want 0 and nil", cred.FailedAttempts, cred.LockedUntil)
+	}
+}
+
+func TestReplacePasswordHash_RejectsStaleHash(t *testing.T) {
+	u := newTestUser(t)
+	ctx := context.Background()
+
+	stale, err := crypto.HashPassword("not the stored password")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	next, err := crypto.HashPassword(newPassword)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	if err := sharedStore.ReplacePasswordHash(ctx, u.ID, stale, next); !errors.Is(err, postgres.ErrNotFound) {
+		t.Fatalf("ReplacePasswordHash with a stale hash = %v, want ErrNotFound", err)
+	}
+	if !passwordMatches(t, u, oldPassword) {
+		t.Error("password changed even though the expected hash did not match")
+	}
+}
+
+// two requests that both know the current password must not both succeed:
+// the loser would sign out the winner's other sessions
+func TestChangePassword_ConcurrentChangesOnlyOneWins(t *testing.T) {
+	svc := New(sharedStore)
+	u := newTestUser(t)
+	ctx := context.Background()
+
+	const n = 4
+	errs := make([]error, n)
+	var start, done sync.WaitGroup
+	start.Add(1)
+	for i := range n {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			start.Wait()
+			errs[i] = svc.ChangePassword(ctx, u.ID, oldPassword, fmt.Sprintf("%s %d", newPassword, i), minLength)
+		}()
+	}
+	start.Done()
+	done.Wait()
+
+	winner := -1
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			if winner >= 0 {
+				t.Fatalf("requests %d and %d both changed the password", winner, i)
+			}
+			winner = i
+		case errors.Is(err, ErrPasswordChanged), errors.Is(err, ErrInvalidCredentials):
+			// lost the race, before or after reading the credential
+		default:
+			t.Errorf("request %d: unexpected error %v", i, err)
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no request changed the password")
+	}
+	if !passwordMatches(t, u, fmt.Sprintf("%s %d", newPassword, winner)) {
+		t.Error("stored password is not the winner's")
 	}
 }
