@@ -146,7 +146,20 @@ func (s *Store) UpdateUser(ctx context.Context, p UpdateUserParams) (*User, erro
 		` WHERE id = $` + fmt.Sprint(len(args)) + ` AND deleted_at IS NULL
 		  RETURNING ` + userColumns
 
-	rows, err := s.pool.Query(ctx, q, args...)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	signOut := p.Status != nil && *p.Status != "active"
+	if signOut {
+		if err := lockUserForRevocation(ctx, tx, p.ID); err != nil {
+			return nil, err
+		}
+	}
+
+	rows, err := tx.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("update user: %w", err)
 	}
@@ -157,12 +170,32 @@ func (s *Store) UpdateUser(ctx context.Context, p UpdateUserParams) (*User, erro
 		}
 		return nil, fmt.Errorf("scan updated user: %w", err)
 	}
+
+	if signOut {
+		if _, err := revokeAllSessions(ctx, tx, p.ID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit tx: %w", err)
+	}
 	return &u, nil
 }
 
-// SoftDeleteUser marks the user deleted_at and disables the account
+// SoftDeleteUser marks the user deleted_at and disables the account, and
+// revokes every session and OIDC refresh token of the user in the same
+// transaction: either all of it happens or none of it does
 func (s *Store) SoftDeleteUser(ctx context.Context, id pgtype.UUID) error {
-	tag, err := s.pool.Exec(ctx,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockUserForRevocation(ctx, tx, id); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx,
 		`UPDATE users SET deleted_at = now(), status = 'disabled'
 		 WHERE id = $1 AND deleted_at IS NULL`, id)
 	if err != nil {
@@ -170,6 +203,12 @@ func (s *Store) SoftDeleteUser(ctx context.Context, id pgtype.UUID) error {
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if _, err := revokeAllSessions(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
 	}
 	return nil
 }
@@ -203,6 +242,19 @@ func (s *Store) RevokeAllSessionsForUser(ctx context.Context, userID pgtype.UUID
 	if err := lockUserForRevocation(ctx, tx, userID); err != nil {
 		return 0, err
 	}
+	n, err := revokeAllSessions(ctx, tx, userID)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit tx: %w", err)
+	}
+	return n, nil
+}
+
+// revokeAllSessions revokes every session and OIDC refresh token of userID
+// inside tx, which must already hold lockUserForRevocation
+func revokeAllSessions(ctx context.Context, tx pgx.Tx, userID pgtype.UUID) (int64, error) {
 	tag, err := tx.Exec(ctx,
 		`UPDATE sessions SET revoked_at = now()
 		 WHERE user_id = $1 AND revoked_at IS NULL`, userID)
@@ -213,10 +265,6 @@ func (s *Store) RevokeAllSessionsForUser(ctx context.Context, userID pgtype.UUID
 		`UPDATE oidc_refresh_tokens SET revoked_at = now()
 		 WHERE user_id = $1 AND revoked_at IS NULL`, userID); err != nil {
 		return 0, fmt.Errorf("revoke user refresh tokens: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("commit tx: %w", err)
 	}
 	return tag.RowsAffected(), nil
 }
