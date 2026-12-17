@@ -181,7 +181,7 @@ func apiGroups() []EndpointGroup {
 		},
 		{
 			Title: "OAuth 2.0 / OpenID Connect provider",
-			Intro: "The authorization-server surface. Supported flows: Authorization Code with PKCE, Client Credentials, and Refresh Token.",
+			Intro: "The authorization-server surface. Supported flows: Authorization Code with PKCE, Client Credentials, and Refresh Token. A refresh token stops working when the user is locked, disabled or deleted, or when the session it was issued through is signed out.",
 			Items: []Endpoint{
 				{"GET", "/oauth2/authorize", AccessSession, "Authorization endpoint. Starts the code flow. Requires a user session."},
 				{"POST", "/oauth2/authorize", AccessSession, "Consent submission for the authorization endpoint."},
@@ -223,8 +223,15 @@ func apiGroups() []EndpointGroup {
 		},
 		{
 			Title: "Self-service",
-			Intro: "End-user account flows. Registration stays closed unless you set SIGNUP_ENABLED.",
+			Intro: "End-user account flows. Registration stays closed unless you set SIGNUP_ENABLED. GET / sends admins to /account/admin, other signed-in users to /account, and everyone else to sign-in. The account app at /account uses the JSON API under /account/v1, which acts only on the signed-in user.",
 			Items: []Endpoint{
+				{"GET", "/", AccessPublic, "Redirects to the admin console, the account app, or sign-in."},
+				{"GET", "/account", AccessSession, "The account app: profile, two-factor status, password, and signed-in devices."},
+				{"GET", "/account/v1/me", AccessSession, "The signed-in user's profile and security summary."},
+				{"GET", "/account/v1/sessions", AccessSession, "The user's active sessions, the current one first."},
+				{"DELETE", "/account/v1/sessions/{id}", AccessSession, "Signs out one of the user's other sessions, and the apps' refresh tokens issued through it."},
+				{"POST", "/account/v1/sessions/revoke-others", AccessSession, "Signs out every session except the current one, and every app refresh token not issued through it."},
+				{"POST", "/account/v1/password", AccessSession, "Changes the password. Needs the current password and signs out every other session and its apps' refresh tokens."},
 				{"GET", "/signup", AccessPublic, "Registration form."},
 				{"POST", "/signup", AccessPublic, "Creates an account. Sends a verification email."},
 				{"GET", "/verify", AccessPublic, "Email-verification link handler."},
@@ -255,19 +262,19 @@ func apiGroups() []EndpointGroup {
 		},
 		{
 			Title: "Admin API",
-			Intro: "The management REST API under /admin/v1. It requires an admin session or a machine-to-machine client with the admin scope. The React admin UI is served at /admin.",
+			Intro: "The management REST API under /admin/v1. It requires an admin session or a machine-to-machine client with the admin scope. The React admin UI is served at /account/admin (the old /admin pages redirect there).",
 			Items: []Endpoint{
-				{"GET", "/admin", AccessAdmin, "Admin single-page application."},
+				{"GET", "/account/admin", AccessAdmin, "Admin console, part of the /account single-page application."},
 				{"GET", "/admin/v1/me", AccessAdmin, "The current admin identity."},
 				{"GET", "/admin/v1/users", AccessAdmin, "Lists users."},
 				{"POST", "/admin/v1/users", AccessAdmin, "Creates a user."},
 				{"GET", "/admin/v1/users/{id}", AccessAdmin, "Gets a user."},
 				{"PATCH", "/admin/v1/users/{id}", AccessAdmin, "Updates a user."},
 				{"DELETE", "/admin/v1/users/{id}", AccessAdmin, "Soft-deletes a user."},
-				{"POST", "/admin/v1/users/{id}/lock", AccessAdmin, "Locks a user."},
+				{"POST", "/admin/v1/users/{id}/lock", AccessAdmin, "Locks a user and revokes their sessions and OIDC refresh tokens."},
 				{"POST", "/admin/v1/users/{id}/unlock", AccessAdmin, "Unlocks a user."},
 				{"POST", "/admin/v1/users/{id}/password", AccessAdmin, "Sets or force-resets a user's password."},
-				{"POST", "/admin/v1/users/{id}/revoke-all", AccessAdmin, "Revokes all of a user's sessions."},
+				{"POST", "/admin/v1/users/{id}/revoke-all", AccessAdmin, "Revokes all of a user's sessions and OIDC refresh tokens."},
 				{"GET", "/admin/v1/users/{id}/sessions", AccessAdmin, "Lists a user's sessions."},
 				{"GET", "/admin/v1/users/{id}/mfa", AccessAdmin, "Lists a user's MFA methods."},
 				{"DELETE", "/admin/v1/users/{id}/mfa", AccessAdmin, "Removes all of a user's MFA methods."},
@@ -519,6 +526,7 @@ func systems() []System {
 			Features: []string{
 				"Optional public signup with email verification",
 				"Forgot and reset password with single-use, time-limited tokens",
+				"An account page at /account for every user: change the password, see two-factor status, and sign out other devices",
 			},
 		},
 	}
