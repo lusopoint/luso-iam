@@ -1,0 +1,143 @@
+package admin
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/lusopoint/lusoiam/internal/audit"
+	"github.com/lusopoint/lusoiam/internal/auth/session"
+	"github.com/lusopoint/lusoiam/internal/crypto"
+	"github.com/lusopoint/lusoiam/internal/store/postgres"
+	"github.com/lusopoint/lusoiam/internal/store/postgrestest"
+)
+
+// sharedStore is provisioned once in TestMain and reused by every test in this file
+var sharedStore *postgres.Store
+
+func TestMain(m *testing.M) {
+	store, cleanup, err := postgrestest.Start(context.Background(), "iam_test_admin")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "admin: skipping integration tests, could not reach postgres (try `make compose-dev-up`): %v\n", err)
+		os.Exit(m.Run())
+	}
+	sharedStore = store
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
+}
+
+const testBaseURL = "https://iam.example.com"
+
+var (
+	seq    int64
+	signer = crypto.NewCookieSigner("admin-test-secret-0123456789abcdef")
+)
+
+func newMux(t *testing.T) *http.ServeMux {
+	t.Helper()
+	if sharedStore == nil {
+		t.Skip("postgres not reachable (try `make compose-dev-up`)")
+	}
+	h := New(Config{
+		Store:    sharedStore,
+		Sessions: session.New(session.Config{Store: sharedStore, Signer: signer}),
+		Audit:    audit.New(sharedStore),
+		BaseURL:  testBaseURL,
+	})
+	mux := http.NewServeMux()
+	h.Register(mux)
+	return mux
+}
+
+func newUser(t *testing.T, admin bool) *postgres.User {
+	t.Helper()
+	ctx := context.Background()
+	email := fmt.Sprintf("user-%d-%d@example.com", time.Now().UnixNano(), atomic.AddInt64(&seq, 1))
+	u, err := sharedStore.CreateUser(ctx, postgres.CreateUserParams{Email: &email})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if admin {
+		yes := true
+		if u, err = sharedStore.UpdateUser(ctx, postgres.UpdateUserParams{ID: u.ID, IsAdmin: &yes}); err != nil {
+			t.Fatalf("make admin: %v", err)
+		}
+	}
+	return u
+}
+
+func newSession(t *testing.T, userID pgtype.UUID) *postgres.Session {
+	t.Helper()
+	s, err := sharedStore.CreateSession(context.Background(), postgres.CreateSessionParams{
+		UserID:    userID,
+		ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	return s
+}
+
+func isActive(t *testing.T, s *postgres.Session) bool {
+	t.Helper()
+	_, err := sharedStore.GetActiveSession(context.Background(), s.ID)
+	return err == nil
+}
+
+// patchUser sends PATCH /admin/v1/users/{id} as the given admin session
+func patchUser(t *testing.T, mux *http.ServeMux, admin *postgres.Session, target *postgres.User, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, "/admin/v1/users/"+uuidString(target.ID), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", testBaseURL)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: signer.Sign(uuidString(admin.ID))})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+// disabling a user from the edit form must end their access like the lock
+// action does, or their live session keeps signing them in to every app
+func TestUpdateUser_DisablingRevokesSessions(t *testing.T) {
+	mux := newMux(t)
+	adminSess := newSession(t, newUser(t, true).ID)
+	target := newUser(t, false)
+	targetSess := newSession(t, target.ID)
+
+	rec := patchUser(t, mux, adminSess, target, `{"status":"disabled"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if isActive(t, targetSess) {
+		t.Error("the disabled user's session is still active")
+	}
+	if !isActive(t, adminSess) {
+		t.Error("the admin's own session was revoked")
+	}
+}
+
+func TestUpdateUser_OtherChangesKeepSessions(t *testing.T) {
+	mux := newMux(t)
+	adminSess := newSession(t, newUser(t, true).ID)
+	target := newUser(t, false)
+	targetSess := newSession(t, target.ID)
+
+	for _, body := range []string{`{"display_name":"Renamed"}`, `{"status":"active"}`} {
+		rec := patchUser(t, mux, adminSess, target, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200 (body: %s)", body, rec.Code, rec.Body.String())
+		}
+		if !isActive(t, targetSess) {
+			t.Fatalf("%s: the user's session was revoked", body)
+		}
+	}
+}
