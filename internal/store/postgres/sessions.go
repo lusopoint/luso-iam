@@ -77,6 +77,16 @@ func (s *Store) TouchSession(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
+// lockUserForRevocation must be the first statement of every transaction
+// that revokes a user's sessions and refresh tokens: it waits for token
+// issuance in flight to commit, and holds new issuance until the revocation commits (see IssueOIDCTokens)
+func lockUserForRevocation(ctx context.Context, tx pgx.Tx, userID pgtype.UUID) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("lock user: %w", err)
+	}
+	return nil
+}
+
 // RevokeSession marks a session as revoked
 func (s *Store) RevokeSession(ctx context.Context, id pgtype.UUID) error {
 	_, err := s.pool.Exec(ctx,
@@ -97,6 +107,9 @@ func (s *Store) RevokeUserSession(ctx context.Context, userID, sessionID pgtype.
 	}
 	defer tx.Rollback(ctx)
 
+	if err := lockUserForRevocation(ctx, tx, userID); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE sessions SET revoked_at = now()
 		 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()`,
@@ -130,6 +143,9 @@ func (s *Store) RevokeOtherSessionsForUser(ctx context.Context, userID, keepID p
 	}
 	defer tx.Rollback(ctx)
 
+	if err := lockUserForRevocation(ctx, tx, userID); err != nil {
+		return 0, err
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE sessions SET revoked_at = now()
 		 WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,

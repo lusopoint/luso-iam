@@ -7,8 +7,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+// execer is what the pool and a transaction have in common, so an insert can run on either
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
 
 const oidcClientColumns = `
 	id, secret_hash, name, redirect_uris,
@@ -132,8 +138,13 @@ type CreateOIDCAccessTokenParams struct {
 }
 
 // CreateOIDCAccessToken inserts a new opaque access token
+// tokens issued for a user go through IssueOIDCTokens instead
 func (s *Store) CreateOIDCAccessToken(ctx context.Context, p CreateOIDCAccessTokenParams) error {
-	_, err := s.pool.Exec(ctx,
+	return insertOIDCAccessToken(ctx, s.pool, p)
+}
+
+func insertOIDCAccessToken(ctx context.Context, db execer, p CreateOIDCAccessTokenParams) error {
+	_, err := db.Exec(ctx,
 		`INSERT INTO oidc_access_tokens
 		     (id, client_id, user_id, session_id, scopes, expires_at)
 		 VALUES ($1,$2,$3,$4,$5,$6)`,
@@ -208,9 +219,8 @@ type CreateOIDCRefreshTokenParams struct {
 	ExpiresAt  time.Time
 }
 
-// CreateOIDCRefreshToken inserts a new refresh token
-func (s *Store) CreateOIDCRefreshToken(ctx context.Context, p CreateOIDCRefreshTokenParams) error {
-	_, err := s.pool.Exec(ctx,
+func insertOIDCRefreshToken(ctx context.Context, db execer, p CreateOIDCRefreshTokenParams) error {
+	_, err := db.Exec(ctx,
 		`INSERT INTO oidc_refresh_tokens
 		     (id, client_id, user_id, session_id, scopes, previous_id, expires_at)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -244,19 +254,79 @@ func (s *Store) GetOIDCRefreshToken(ctx context.Context, id string) (*OIDCRefres
 	return &t, nil
 }
 
-// RotateOIDCRefreshToken atomically marks the existing token as rotated
-// the caller should immediately issue a new token with PreviousID set
-// if a rotated token is presented again, it indicates theft, the caller should revoke the entire family
-func (s *Store) RotateOIDCRefreshToken(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE oidc_refresh_tokens SET rotated_at = now()
-		 WHERE id = $1 AND rotated_at IS NULL AND revoked_at IS NULL`,
-		id)
+// IssueOIDCTokensParams is the token set of one token response
+type IssueOIDCTokensParams struct {
+	UserID pgtype.UUID
+	// ActiveSessionID, when set, must name a session that is not revoked:
+	// an authorization code is only redeemed while its session is signed in
+	ActiveSessionID *pgtype.UUID
+	// RotateRefreshTokenID, when set, is the refresh token being exchanged:
+	// it must still be active, and it is marked rotated in the same transaction
+	RotateRefreshTokenID *string
+	AccessToken          CreateOIDCAccessTokenParams
+	// RefreshToken is nil when the response carries no refresh token
+	RefreshToken *CreateOIDCRefreshTokenParams
+}
+
+// IssueOIDCTokens checks and stores one token response in a single transaction
+//
+// it holds a key-share lock on the user row while it checks and writes, and
+// every session revocation locks that row FOR UPDATE first (see
+// lockUserForRevocation): a revocation either commits before the checks here
+// run, so they see it, or waits until these tokens are committed and then
+// revokes them too, a signed-out device never keeps a token minted around
+// the time it was signed out
+//
+// returns ErrNotFound when the session is revoked or the refresh token is no
+// longer active (rotated, revoked or expired)
+func (s *Store) IssueOIDCTokens(ctx context.Context, p IssueOIDCTokensParams) error {
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("rotate oidc_refresh_token: %w", err)
+		return fmt.Errorf("begin tx: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, p.UserID); err != nil {
+		return fmt.Errorf("lock user: %w", err)
+	}
+
+	if p.ActiveSessionID != nil {
+		var revoked bool
+		err := tx.QueryRow(ctx,
+			`SELECT revoked_at IS NOT NULL FROM sessions WHERE id = $1`,
+			*p.ActiveSessionID).Scan(&revoked)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && revoked) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("check session: %w", err)
+		}
+	}
+
+	if p.RotateRefreshTokenID != nil {
+		tag, err := tx.Exec(ctx,
+			`UPDATE oidc_refresh_tokens SET rotated_at = now()
+			 WHERE id = $1 AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
+			*p.RotateRefreshTokenID)
+		if err != nil {
+			return fmt.Errorf("rotate oidc_refresh_token: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+	}
+
+	if err := insertOIDCAccessToken(ctx, tx, p.AccessToken); err != nil {
+		return err
+	}
+	if p.RefreshToken != nil {
+		if err := insertOIDCRefreshToken(ctx, tx, *p.RefreshToken); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
 	}
 	return nil
 }

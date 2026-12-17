@@ -262,15 +262,7 @@ func (s *Service) RefreshTokens(
 		return nil, ErrInvalidGrant
 	}
 
-	// rotate the refresh token
-	if err := s.store.RotateOIDCRefreshToken(ctx, rt.ID); err != nil {
-		if errors.Is(err, postgres.ErrNotFound) {
-			// a concurrent request rotated or revoked it first
-			return nil, ErrInvalidGrant
-		}
-		return nil, fmt.Errorf("rotate refresh token: %w", err)
-	}
-
+	// the refresh token is rotated in the same transaction that stores its successor
 	// build a minimal synthetic auth code so issueTokensWithRotation can
 	// read scopes, AMR, ACR, and AuthTime, The SessionID field is not read
 	// from this struct, the real session id is passed separately as rt.SessionID
@@ -423,6 +415,7 @@ func (s *Service) UserInfo(ctx context.Context, accessToken string) (map[string]
 }
 
 // issueTokens is the canonical token-minting path for authorization_code
+// the code's session must still be signed in
 func (s *Service) issueTokens(
 	ctx context.Context,
 	client *postgres.OIDCClient,
@@ -445,24 +438,30 @@ func (s *Service) issueTokensWithRotation(
 	now := time.Now()
 	atExpiry := now.Add(client.AccessTokenTTL)
 
-	// access token
 	atID := "at_" + mustRandom()
-	if err := s.store.CreateOIDCAccessToken(ctx, postgres.CreateOIDCAccessTokenParams{
-		ID:        atID,
-		ClientID:  client.ID,
-		UserID:    &user.ID,
-		SessionID: sessionID,
-		Scopes:    code.Scopes,
-		ExpiresAt: atExpiry,
-	}); err != nil {
-		return nil, fmt.Errorf("create access token: %w", err)
+	issue := postgres.IssueOIDCTokensParams{
+		UserID:               user.ID,
+		RotateRefreshTokenID: previousRTID,
+		AccessToken: postgres.CreateOIDCAccessTokenParams{
+			ID:        atID,
+			ClientID:  client.ID,
+			UserID:    &user.ID,
+			SessionID: sessionID,
+			Scopes:    code.Scopes,
+			ExpiresAt: atExpiry,
+		},
+	}
+	// a refresh outlives its browser session by design, only a code exchange
+	// requires the session to still be signed in
+	if previousRTID == nil {
+		issue.ActiveSessionID = sessionID
 	}
 
 	// refresh token (if offline_access in scope)
 	var rtID string
 	if contains(code.Scopes, "offline_access") && contains(client.AllowedGrantTypes, "refresh_token") {
 		rtID = "rt_" + mustRandom()
-		if err := s.store.CreateOIDCRefreshToken(ctx, postgres.CreateOIDCRefreshTokenParams{
+		issue.RefreshToken = &postgres.CreateOIDCRefreshTokenParams{
 			ID:         rtID,
 			ClientID:   client.ID,
 			UserID:     user.ID,
@@ -470,9 +469,16 @@ func (s *Service) issueTokensWithRotation(
 			Scopes:     code.Scopes,
 			PreviousID: previousRTID,
 			ExpiresAt:  now.Add(client.RefreshTokenTTL),
-		}); err != nil {
-			return nil, fmt.Errorf("create refresh token: %w", err)
 		}
+	}
+
+	if err := s.store.IssueOIDCTokens(ctx, issue); err != nil {
+		if errors.Is(err, postgres.ErrNotFound) {
+			// the session was signed out, or a concurrent request rotated or
+			// revoked the refresh token first
+			return nil, ErrInvalidGrant
+		}
+		return nil, fmt.Errorf("issue tokens: %w", err)
 	}
 
 	// id_token (only when openid scope present)
