@@ -293,8 +293,11 @@ func (s *Store) IssueOIDCTokens(ctx context.Context, p IssueOIDCTokensParams) er
 
 	if p.ActiveSessionID != nil {
 		var revoked bool
+		// check with statement_timestamp and not now
+		// because now is when the transaction began, before the wait for the user lock
+		// and a session or token that expired during that wait must not pass
 		err := tx.QueryRow(ctx,
-			`SELECT revoked_at IS NOT NULL OR expires_at <= now() FROM sessions WHERE id = $1`,
+			`SELECT revoked_at IS NOT NULL OR expires_at <= statement_timestamp() FROM sessions WHERE id = $1`,
 			*p.ActiveSessionID).Scan(&revoked)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && revoked) {
 			return ErrNotFound
@@ -307,7 +310,7 @@ func (s *Store) IssueOIDCTokens(ctx context.Context, p IssueOIDCTokensParams) er
 	if p.RotateRefreshTokenID != nil {
 		tag, err := tx.Exec(ctx,
 			`UPDATE oidc_refresh_tokens SET rotated_at = now()
-			 WHERE id = $1 AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
+			 WHERE id = $1 AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > statement_timestamp()`,
 			*p.RotateRefreshTokenID)
 		if err != nil {
 			return fmt.Errorf("rotate oidc_refresh_token: %w", err)
