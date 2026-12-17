@@ -56,9 +56,10 @@ const Devices = () => {
     } catch (err) {
       toast.error('Could not sign out that device.', toApiError(err).message)
     } finally {
+      // refresh either way (a 404 means it was already gone), and keep the
+      // buttons disabled until it lands so an older list can't overwrite a newer one
+      await load()
       setBusy(null)
-      // refresh either way: a 404 means it was already gone
-      load()
     }
   }
 
@@ -79,8 +80,8 @@ const Devices = () => {
     } catch (err) {
       toast.error('Could not sign out other devices.', toApiError(err).message)
     } finally {
+      await load()
       setBusy(null)
-      load()
     }
   }
 
