@@ -185,3 +185,68 @@ func TestResetUserPassword_ReportsFailedRevocation(t *testing.T) {
 		t.Fatal("the injected failure did not stop the revocation, the test proves nothing")
 	}
 }
+
+// adminRequest sends method path with body as the given admin session
+func adminRequest(t *testing.T, mux *http.ServeMux, admin *postgres.Session, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", testBaseURL)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: signer.Sign(uuidString(admin.ID))})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+// disabling, locking and deleting a user sign them out in the same
+// transaction: when the sign-out fails nothing changes, the admin gets an
+// error, and the same request works once the failure is gone. A user can
+// never end up disabled with sessions that work again once reactivated
+func TestEndingAccess_IsAllOrNothing(t *testing.T) {
+	cases := []struct {
+		name       string
+		method     string
+		path       func(target *postgres.User) string
+		body       string
+		wantStatus int
+	}{
+		{"disable", http.MethodPatch, func(u *postgres.User) string { return "/admin/v1/users/" + uuidString(u.ID) }, `{"status":"disabled"}`, http.StatusOK},
+		{"lock", http.MethodPost, func(u *postgres.User) string { return "/admin/v1/users/" + uuidString(u.ID) + "/lock" }, ``, http.StatusOK},
+		{"delete", http.MethodDelete, func(u *postgres.User) string { return "/admin/v1/users/" + uuidString(u.ID) }, ``, http.StatusNoContent},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := newMux(t)
+			adminSess := newSession(t, newUser(t, true).ID)
+			target := newUser(t, false)
+			targetSess := newSession(t, target.ID)
+
+			t.Run("sign-out fails", func(t *testing.T) {
+				postgrestest.FailUpdates(t, sharedStore, "sessions", target.ID)
+				rec := adminRequest(t, mux, adminSess, tc.method, tc.path(target), tc.body)
+				if rec.Code != http.StatusInternalServerError {
+					t.Fatalf("status = %d, want 500 (body: %s)", rec.Code, rec.Body.String())
+				}
+				if !isActive(t, targetSess) {
+					t.Fatal("the injected failure did not stop the sign-out, the test proves nothing")
+				}
+				u, err := sharedStore.GetUserByID(context.Background(), target.ID)
+				if err != nil {
+					t.Fatalf("the user is gone although the request failed: %v", err)
+				}
+				if u.Status != "active" {
+					t.Errorf("status = %q although the request failed, want active", u.Status)
+				}
+			})
+
+			// the failure is removed when the subtest ends, the same request now works
+			rec := adminRequest(t, mux, adminSess, tc.method, tc.path(target), tc.body)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("retry: status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if isActive(t, targetSess) {
+				t.Error("the user's session is still active after the retry")
+			}
+		})
+	}
+}

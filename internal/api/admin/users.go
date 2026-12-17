@@ -289,6 +289,8 @@ func (h *Handler) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// a status other than active also signs the user out everywhere, in the
+	// same transaction (see UpdateUser): if that fails nothing changed
 	u, err := h.store.UpdateUser(r.Context(), postgres.UpdateUserParams{
 		ID:          id,
 		Email:       req.Email,
@@ -302,17 +304,10 @@ func (h *Handler) updateUser(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, http.StatusNotFound, "not_found", "User not found.")
 			return
 		}
+		slog.Error("admin: update user", "err", err)
 		writeProblem(w, http.StatusInternalServerError, "internal_error",
 			"Could not update user.")
 		return
-	}
-
-	// disabling an account here must end its access the way the lock action does
-	// otherwise it would keep the browser session active, being able to sign in to other oidc and cas apps
-	if req.Status != nil && *req.Status != "active" {
-		if _, err := h.store.RevokeAllSessionsForUser(r.Context(), id); err != nil {
-			slog.Error("admin: revoke sessions of disabled user", "err", err)
-		}
 	}
 
 	h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
@@ -337,17 +332,18 @@ func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request) {
 			"You cannot delete your own account.")
 		return
 	}
+	// also signs the user out everywhere, in the same transaction: if that
+	// fails the user is not deleted and the request can be retried
 	if err := h.store.SoftDeleteUser(r.Context(), id); err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
 			writeProblem(w, http.StatusNotFound, "not_found", "User not found.")
 			return
 		}
+		slog.Error("admin: delete user", "err", err)
 		writeProblem(w, http.StatusInternalServerError, "internal_error",
 			"Could not delete user.")
 		return
 	}
-	// also revoke any active sessions so the deleted account can't continue browsing
-	_, _ = h.store.RevokeAllSessionsForUser(r.Context(), id)
 
 	h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
 		Type:   audit.EventUserDeleted,
@@ -370,6 +366,7 @@ func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 			"You cannot lock your own account.")
 		return
 	}
+	// UpdateUser signs a disabled user out everywhere in the same transaction
 	status := "disabled"
 	u, err := h.store.UpdateUser(r.Context(), postgres.UpdateUserParams{
 		ID: id, Status: &status,
@@ -379,11 +376,11 @@ func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, http.StatusNotFound, "not_found", "User not found.")
 			return
 		}
+		slog.Error("admin: lock user", "err", err)
 		writeProblem(w, http.StatusInternalServerError, "internal_error",
 			"Could not lock user.")
 		return
 	}
-	_, _ = h.store.RevokeAllSessionsForUser(r.Context(), id)
 
 	h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
 		Type: audit.EventUserLocked, Actor: &actor.ID, Target: &u.ID,
