@@ -262,7 +262,7 @@ func apiGroups() []EndpointGroup {
 		},
 		{
 			Title: "Admin API",
-			Intro: "The management REST API under /admin/v1. It requires an admin session or a machine-to-machine client with the admin scope. The React admin UI is served at /account/admin (the old /admin pages redirect there).",
+			Intro: "The management REST API under /admin/v1. It requires an admin session or a machine-to-machine client with the admin scope. The React admin UI is served at /account/admin.",
 			Items: []Endpoint{
 				{"GET", "/account/admin", AccessAdmin, "Admin console, part of the /account single-page application."},
 				{"GET", "/admin/v1/me", AccessAdmin, "The current admin identity."},

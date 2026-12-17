@@ -3,6 +3,7 @@ package password
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -17,6 +18,11 @@ var (
 	ErrInvalidCredentials = errors.New("password: invalid credentials")
 	ErrUserDisabled       = errors.New("password: user disabled")
 	ErrAccountLocked      = errors.New("password: account temporarily locked")
+	// ErrNoPassword means the account has no local password (for example a
+	// user that only signs in through an upstream provider)
+	ErrNoPassword = errors.New("password: account has no password")
+	// ErrPasswordTooShort means the new password is below the minimum length
+	ErrPasswordTooShort = errors.New("password: new password too short")
 )
 
 // TODO: maybe we could make this a configuration?
@@ -83,6 +89,47 @@ func (s *Service) Authenticate(ctx context.Context, email, password string) (*po
 		slog.Warn("password: touch last_login_at", "err", err)
 	}
 	return user, nil
+}
+
+// ChangePassword replaces the password of a signed in user after checking the current one
+// a wrong current password counts toward the lockout exactly like a failed login
+// so a stolen session ca not be used to brute force the password
+// the length check runs first so a too short new password never counts as a failure
+// on success the failure counter and any lockout are cleared
+func (s *Service) ChangePassword(ctx context.Context, userID pgtype.UUID, current, next string, minLength int) error {
+	if len(next) < minLength {
+		return ErrPasswordTooShort
+	}
+
+	cred, err := s.store.GetCredential(ctx, userID)
+	if err != nil {
+		if errors.Is(err, postgres.ErrNotFound) {
+			return ErrNoPassword
+		}
+		return fmt.Errorf("changePassword: %w", err)
+	}
+
+	if cred.LockedUntil != nil && cred.LockedUntil.After(time.Now()) {
+		return ErrAccountLocked
+	}
+
+	ok, err := crypto.VerifyPassword(current, cred.PasswordHash)
+	if err != nil {
+		return fmt.Errorf("changePassword: %w", err)
+	}
+	if !ok {
+		s.recordFailure(ctx, userID)
+		return ErrInvalidCredentials
+	}
+
+	hash, err := crypto.HashPassword(next)
+	if err != nil {
+		return fmt.Errorf("changePassword: %w", err)
+	}
+	if err := s.store.UpsertCredential(ctx, userID, hash); err != nil {
+		return fmt.Errorf("changePassword: %w", err)
+	}
+	return nil
 }
 
 // recordFailure bumps the failure counter and, on threshold, sets a lockout window

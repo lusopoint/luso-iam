@@ -251,11 +251,23 @@ func (s *Service) RefreshTokens(
 
 	user, err := s.store.GetUserByID(ctx, rt.UserID)
 	if err != nil {
+		if errors.Is(err, postgres.ErrNotFound) {
+			// the account was deleted after the token was issued
+			return nil, ErrInvalidGrant
+		}
 		return nil, fmt.Errorf("load user: %w", err)
+	}
+	// a locked or disabled account gets no new tokens, even from a refresh token issued while it was active
+	if user.Status != "active" {
+		return nil, ErrInvalidGrant
 	}
 
 	// rotate the refresh token
 	if err := s.store.RotateOIDCRefreshToken(ctx, rt.ID); err != nil {
+		if errors.Is(err, postgres.ErrNotFound) {
+			// a concurrent request rotated or revoked it first
+			return nil, ErrInvalidGrant
+		}
 		return nil, fmt.Errorf("rotate refresh token: %w", err)
 	}
 
