@@ -238,7 +238,7 @@ func apiGroups() []EndpointGroup {
 				{"GET", "/password/forgot", AccessPublic, "Forgot-password form."},
 				{"POST", "/password/forgot", AccessPublic, "Requests a password-reset email."},
 				{"GET", "/password/reset", AccessPublic, "Password-reset form (the token is in the query)."},
-				{"POST", "/password/reset", AccessPublic, "Sets a new password with a valid reset token."},
+				{"POST", "/password/reset", AccessPublic, "Sets a new password with a valid reset token, and signs out every session and its apps' refresh tokens. If signing out fails, the link stays valid so the user can retry."},
 			},
 		},
 		{
@@ -273,7 +273,7 @@ func apiGroups() []EndpointGroup {
 				{"DELETE", "/admin/v1/users/{id}", AccessAdmin, "Soft-deletes a user."},
 				{"POST", "/admin/v1/users/{id}/lock", AccessAdmin, "Locks a user and revokes their sessions and OIDC refresh tokens."},
 				{"POST", "/admin/v1/users/{id}/unlock", AccessAdmin, "Unlocks a user."},
-				{"POST", "/admin/v1/users/{id}/password", AccessAdmin, "Sets or force-resets a user's password."},
+				{"POST", "/admin/v1/users/{id}/password", AccessAdmin, "Sets or force-resets a user's password, and revokes their sessions and OIDC refresh tokens. Answers 500 sessions_not_revoked if that sign-out fails; send it again to retry."},
 				{"POST", "/admin/v1/users/{id}/revoke-all", AccessAdmin, "Revokes all of a user's sessions and OIDC refresh tokens."},
 				{"GET", "/admin/v1/users/{id}/sessions", AccessAdmin, "Lists a user's sessions."},
 				{"GET", "/admin/v1/users/{id}/mfa", AccessAdmin, "Lists a user's MFA methods."},
