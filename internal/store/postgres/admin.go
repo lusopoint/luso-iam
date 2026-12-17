@@ -200,6 +200,9 @@ func (s *Store) RevokeAllSessionsForUser(ctx context.Context, userID pgtype.UUID
 	}
 	defer tx.Rollback(ctx)
 
+	if err := lockUserForRevocation(ctx, tx, userID); err != nil {
+		return 0, err
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE sessions SET revoked_at = now()
 		 WHERE user_id = $1 AND revoked_at IS NULL`, userID)

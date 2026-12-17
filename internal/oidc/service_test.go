@@ -654,6 +654,130 @@ func TestRefreshTokens_RevokedWithOtherSessions(t *testing.T) {
 	}
 }
 
+func TestExchangeCode_RejectedAfterSessionSignedOut(t *testing.T) {
+	// a code issued before the device was signed out must not mint tokens
+	// for that session afterwards
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+	code, verifier := issueCode(t, svc, client, user, sess, nil)
+
+	if err := sharedStore.RevokeUserSession(context.Background(), user.ID, sess.ID); err != nil {
+		t.Fatalf("RevokeUserSession: %v", err)
+	}
+
+	if _, err := svc.ExchangeCode(context.Background(), client.ID, secret, code, client.RedirectURIs[0], verifier); !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("got %v, want ErrInvalidGrant", err)
+	}
+}
+
+// waitForLockWait waits until another connection to the test database is
+// blocked on a row lock, so a test knows a goroutine reached the lock
+func waitForLockWait(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := sharedStore.Pool().QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_stat_activity
+			 WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatalf("pg_stat_activity: %v", err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no connection waited for the lock: issuance and revocation are not serialized")
+}
+
+func TestRefreshTokens_WaitsForRevocationInFlight(t *testing.T) {
+	// a refresh that overlaps a device sign-out must not come out with a
+	// working token: it waits for the revocation, then sees its token revoked
+	ctx := context.Background()
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+	rt := issueRefreshToken(t, svc, client, secret, user, sess)
+
+	// a revocation in progress: it holds the user lock, its writes not yet done
+	tx, err := sharedStore.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, user.ID); err != nil {
+		t.Fatalf("lock user: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.RefreshTokens(ctx, client.ID, secret, rt, nil)
+		done <- err
+	}()
+	waitForLockWait(t)
+
+	for _, q := range []string{
+		`UPDATE sessions SET revoked_at = now() WHERE id = $1`,
+		`UPDATE oidc_refresh_tokens SET revoked_at = now() WHERE session_id = $1 AND revoked_at IS NULL`,
+	} {
+		if _, err := tx.Exec(ctx, q, sess.ID); err != nil {
+			t.Fatalf("revoke: %v", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	if err := <-done; !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("refresh during the revocation: got %v, want ErrInvalidGrant", err)
+	}
+}
+
+func TestRevokeUserSession_WaitsForIssuanceInFlight(t *testing.T) {
+	// a device sign-out that overlaps a refresh must also revoke the token
+	// that refresh is about to commit
+	ctx := context.Background()
+	client, _ := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+
+	// an issuance in progress: it holds the user lock and has written a
+	// refresh token for the session that is not committed yet
+	tx, err := sharedStore.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, user.ID); err != nil {
+		t.Fatalf("lock user: %v", err)
+	}
+	rtID := "rt_" + mustRandom()
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO oidc_refresh_tokens (id, client_id, user_id, session_id, scopes, expires_at)
+		 VALUES ($1, $2, $3, $4, '{openid,offline_access}', now() + interval '1 day')`,
+		rtID, client.ID, user.ID, sess.ID); err != nil {
+		t.Fatalf("insert refresh token: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- sharedStore.RevokeUserSession(ctx, user.ID, sess.ID) }()
+	waitForLockWait(t)
+
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("RevokeUserSession: %v", err)
+	}
+
+	if _, err := sharedStore.GetOIDCRefreshToken(ctx, rtID); !errors.Is(err, postgres.ErrNotFound) {
+		t.Errorf("the token committed during the sign-out is still active (err = %v)", err)
+	}
+}
+
 // --- ClientCredentials -----------------------------------------------------
 
 func TestClientCredentials_PublicClientRejected(t *testing.T) {
