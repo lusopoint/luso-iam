@@ -50,7 +50,7 @@ Each `internal/api/*` package exposes a `Register` method and owns its own path 
 | `api/passwordreset` | `/password/forgot`, `/password/reset` | Forgot-password flow                                                                                                          |
 | `api/admin`         | `/admin/v1/*`                         | Admin REST API                                                                                                                |
 | `api/account`       | `/account/v1/*`, `GET /`              | Self-service account API, and the root redirect                                                                               |
-| `api/spa`           | `/account/*` (fallthrough), `/admin/*` | Serves the embedded React app: account pages at `/account/`, the admin console at `/account/admin/`. The SPA owns client-side routing. Old `/admin/*` pages redirect to `/account/admin/*`. |
+| `api/spa`           | `/account/*` (fallthrough)            | Serves the embedded React app: account pages at `/account/`, the admin console at `/account/admin/`. The SPA owns client-side routing. |
 
 The **root path** (`GET /`) sends admins to `/account/admin/`, other signed-in users to `/account/`, and everyone else to `/cas/login`. There is no landing page by design.
 

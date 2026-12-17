@@ -266,7 +266,7 @@ The **`go.mod` runtime section should stay short.** If a PR adds a new `require`
 
 ### Architecture
 
-- **Pages** map 1:1 to routes: `/login`, `/mfa`, `/consent`, `/error`, `/admin/*`
+- **Pages** map 1:1 to routes: `/login`, `/mfa`, `/consent`, `/error`, `/account/*`
 
 - **Components** are pure, prop-driven; no direct API calls inside components
 

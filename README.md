@@ -58,7 +58,8 @@ flowchart LR
 | 🔗 **Upstream SSO** | Let users sign in with Google, GitHub, or a generic OIDC provider such as Microsoft, Okta, GitLab, or Keycloak. |
 | 🛡️ **MFA** | Enforce TOTP, WebAuthn/passkeys, and single-use backup codes. |
 | 🚦 **Reverse-proxy auth** | Protect any app behind Caddy or Traefik with a forward-auth endpoint. |
-| 🖥️ **Admin portal** | Manage users, clients, services, and providers from the built-in React UI at `/admin`. |
+| 🖥️ **Admin portal** | Manage users, clients, services, and providers from the built-in React UI at `/account/admin`. |
+| 👤 **Account page** | Every user can change their password, manage two-factor, and sign out other devices at `/account`. |
 
 > [!TIP]
 > The server keeps sessions, clients, audit events, and MFA state in PostgreSQL. The signing key stays on disk. Back up both.
@@ -287,7 +288,8 @@ The full list, with **when to set each one**, is on the in-app docs page and in 
 | 🎫 CAS | `/cas/login`, `/cas/logout`, `/cas/validate`, `/cas/serviceValidate`, `/cas/p3/serviceValidate`, `/cas/proxyValidate`, `/cas/p3/proxyValidate` |
 | 🔗 Upstream SSO | `/oauth/authorize/{provider}`, `/oauth/callback/{provider}` |
 | 🚦 Reverse proxy | `/proxy/verify` (forward-auth) |
-| 🖥️ Admin | `/admin` (React UI), `/admin/v1` (REST API) |
+| 👤 Account | `/account` (React UI), `/account/v1` (REST API) |
+| 🖥️ Admin | `/account/admin` (React UI), `/admin/v1` (REST API) |
 | 📚 Reference | `/docs` (when `DOCS_ENABLED=true`) |
 
 Supported OIDC flows: Authorization Code with PKCE, Client Credentials, and Refresh Token. `/proxy/verify` returns `X-Auth-User`, `X-Auth-Email`, and `X-Auth-Groups` on success.

@@ -534,12 +534,11 @@ CSRF: exempt. The endpoints are read-only, and load-balancer probes should not a
 
 ### internal/api/spa (TODO: this will probably change)
 
-Serves the embedded React admin UI.
+Serves the embedded React app: the account pages and, under `/account/admin/`, the admin console.
 
 ```mermaid
 flowchart TD
-  R1[GET /admin] --> ApiSpa
-  R2[GET /admin/*] --> ApiSpa
+  R1[GET /account/*] --> ApiSpa
   ApiSpa[api/spa] --> Embed([go:embed web/dist])
 ```
 

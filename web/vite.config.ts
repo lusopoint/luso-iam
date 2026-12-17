@@ -3,19 +3,21 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-// `base: "/admin/"` so all asset URLs in the production index.html are
-// prefixed with /admin/assets/..., matching where the Go embed handler
-// serves them. The dev server runs at /admin/* too, proxying API calls
+// `base: "/account/"` so all asset URLs in the production index.html are
+// prefixed with /account/assets/..., matching where the Go embed handler
+// (internal/api/spa) serves them. The app holds the account pages
+// (/account/...) and the admin console (/account/admin/...), see
+// src/main.tsx. The dev server runs at /account/* too, proxying API calls
 // to the Go backend on :8080.
 export default defineConfig({
-  base: '/admin/',
+  base: '/account/',
   plugins: [
     react(),
     tailwind(),
     // VitePWA generates the manifest, registers a workbox service worker,
     // and emits the necessary <link> tags into index.html at build time.
     //
-    // scope is "/admin/" because that's where the SPA lives. Service
+    // scope is "/account/" because that's where the SPA lives. Service
     // workers can only control their own scope, and we don't want the
     // SW to intercept /cas/login, /oauth2/*, or the well-known endpoints.
     VitePWA({
@@ -26,17 +28,17 @@ export default defineConfig({
       // plugin from injecting its own registration script.
       injectRegister: false,
       strategies: 'generateSW',
-      scope: '/admin/',
-      base: '/admin/',
+      scope: '/account/',
+      base: '/account/',
       includeAssets: ['icon.svg', 'icon-180.png'],
       manifest: {
-        id: '/admin/',
-        name: 'LusoIAM — Admin',
-        short_name: 'LusoIAM Admin',
+        id: '/account/',
+        name: 'LusoIAM',
+        short_name: 'LusoIAM',
         description:
-          'Administer users, OIDC clients, CAS services, audit log, and signing keys.',
-        start_url: '/admin/',
-        scope: '/admin/',
+          'Your LusoIAM account: two-factor, password and devices. Administrators also manage users, apps, the audit log and signing keys.',
+        start_url: '/account/',
+        scope: '/account/',
         display: 'standalone',
         orientation: 'any',
         background_color: '#0b0f19',
@@ -56,8 +58,8 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
         globIgnores: ['**/*.map'],
-        navigateFallback: '/admin/index.html',
-        navigateFallbackDenylist: [/^\/admin\/v1/],
+        navigateFallback: '/account/index.html',
+        navigateFallbackDenylist: [/^\/account\/v1/],
         runtimeCaching: [
           {
             // API calls: try the network, but fall back fast if offline
@@ -85,6 +87,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/admin/v1': 'http://localhost:8080',
+      '/account/v1': 'http://localhost:8080',
       '/cas': 'http://localhost:8080',
       '/oauth2': 'http://localhost:8080',
       '/oauth': 'http://localhost:8080',

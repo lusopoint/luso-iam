@@ -42,10 +42,7 @@ const PwaUpdater = () => {
 
   useEffect(() => {
     if (offlineReady) {
-      toast.info(
-        'Ready to use offline.',
-        'The admin shell loads without a network.',
-      )
+      toast.info('Ready to use offline.', 'The app loads without a network.')
       // one shot, flip the flag so we don't re toast
       setOfflineReady(false)
     }

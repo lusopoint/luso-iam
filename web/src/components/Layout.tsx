@@ -62,11 +62,11 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Your account',
     items: [
-      // the MFA enrollment pages are server-rendered, not part of the SPA
-      // so this one needs a full page navigation, not a client side route
+      // the account pages have their own router (base /account, see
+      // main.tsx), so this one needs a full page navigation, not a client side route
       {
-        href: '/mfa/enroll',
-        label: 'Security & MFA',
+        href: '/account/',
+        label: 'My account',
         icon: <ShieldCheck {...ICON} />,
         external: true,
       },
