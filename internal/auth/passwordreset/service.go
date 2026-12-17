@@ -161,14 +161,14 @@ func (s *Service) Verify(ctx context.Context, token string) (postgres.User, erro
 	return *user, nil
 }
 
-// Reset consumes the token and updates the password atomically
-// (in the sense that all db writes happen before any session-revocation network
-// effect). On success:
+// Reset consumes the token and updates the password. On success:
 // - the password hash is replaced
 // - failed-attempts counter is zeroed
-// - active sessions are revoked
+// - active sessions and OIDC refresh tokens are revoked
 // - the consumed token is marked used
 // - all OTHER outstanding reset tokens for this user are deleted
+// the token is consumed only after the signout succeeded: if revoking fails
+// Reset returns an error and the same link can be submitted again to retry
 func (s *Service) Reset(ctx context.Context, token, newPassword string) error {
 	user, err := s.Verify(ctx, token)
 	if err != nil {
@@ -186,7 +186,9 @@ func (s *Service) Reset(ctx context.Context, token, newPassword string) error {
 		return fmt.Errorf("upsert credential: %w", err)
 	}
 	_ = s.store.ResetFailedAttempts(ctx, user.ID)
-	_, _ = s.store.RevokeAllSessionsForUser(ctx, user.ID)
+	if _, err := s.store.RevokeAllSessionsForUser(ctx, user.ID); err != nil {
+		return fmt.Errorf("revoke sessions: %w", err)
+	}
 
 	// consumed token and any other tokens for this user
 	if err := s.store.MarkPasswordResetTokenUsed(ctx, hashToken(token)); err != nil {

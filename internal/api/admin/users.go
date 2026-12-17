@@ -463,13 +463,20 @@ func (h *Handler) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	// reset lockout state and revoke active sessions: any session that
 	// might have been opened with the old password is now stale
 	_ = h.store.ResetFailedAttempts(r.Context(), id)
-	_, _ = h.store.RevokeAllSessionsForUser(r.Context(), id)
+	_, revokeErr := h.store.RevokeAllSessionsForUser(r.Context(), id)
 
 	actor := adminUserFromContext(r.Context())
 	h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
 		Type: audit.EventPasswordChanged, Actor: &actor.ID, Target: &id,
-		Metadata: map[string]any{"by": "admin"},
+		Metadata: map[string]any{"by": "admin", "sessions_revoke_failed": revokeErr != nil},
 	}))
+	if revokeErr != nil {
+		// the password changed, sending the same request again retries the signout
+		slog.Error("admin: revoke sessions after password reset", "err", revokeErr)
+		writeProblem(w, http.StatusInternalServerError, "sessions_not_revoked",
+			"The password was changed, but signing the user out of their sessions failed. Set the password again or revoke all sessions to retry.")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

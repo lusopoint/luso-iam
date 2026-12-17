@@ -141,3 +141,47 @@ func TestUpdateUser_OtherChangesKeepSessions(t *testing.T) {
 		}
 	}
 }
+
+// resetPassword sends POST /admin/v1/users/{id}/password as the given admin session
+func resetPassword(t *testing.T, mux *http.ServeMux, admin *postgres.Session, target *postgres.User) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/admin/v1/users/"+uuidString(target.ID)+"/password",
+		strings.NewReader(`{"new_password":"a brand new long password"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", testBaseURL)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: signer.Sign(uuidString(admin.ID))})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestResetUserPassword_RevokesSessions(t *testing.T) {
+	mux := newMux(t)
+	adminSess := newSession(t, newUser(t, true).ID)
+	target := newUser(t, false)
+	targetSess := newSession(t, target.ID)
+
+	rec := resetPassword(t, mux, adminSess, target)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if isActive(t, targetSess) {
+		t.Error("the user's session is still active after the reset")
+	}
+}
+
+func TestResetUserPassword_ReportsFailedRevocation(t *testing.T) {
+	mux := newMux(t)
+	adminSess := newSession(t, newUser(t, true).ID)
+	target := newUser(t, false)
+	targetSess := newSession(t, target.ID)
+	postgrestest.FailUpdates(t, sharedStore, "sessions", target.ID)
+
+	rec := resetPassword(t, mux, adminSess, target)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"code":"sessions_not_revoked"`) {
+		t.Fatalf("status = %d body = %s, want 500 sessions_not_revoked", rec.Code, rec.Body.String())
+	}
+	if !isActive(t, targetSess) {
+		t.Fatal("the injected failure did not stop the revocation, the test proves nothing")
+	}
+}
