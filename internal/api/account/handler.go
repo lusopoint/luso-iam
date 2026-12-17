@@ -274,7 +274,6 @@ type changePasswordRequest struct {
 }
 
 // changePassword handles POST /account/v1/password
-//
 // a wrong current password answers 400, not 401: the SPA reads 401 as
 // "the session is gone" and sends the user to sign in
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request, sess *postgres.Session, user *postgres.User) {
@@ -300,6 +299,11 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request, sess *p
 		return
 	case errors.Is(err, password.ErrNoPassword):
 		writeProblem(w, http.StatusConflict, "no_password", "Your account has no password to change.")
+		return
+	case errors.Is(err, password.ErrPasswordChanged):
+		// the request that won already signed out the other sessions
+		writeProblem(w, http.StatusConflict, "password_changed",
+			"Your password was just changed by another request. Enter your current password and try again.")
 		return
 	default:
 		h.internalError(w, "change password", err)

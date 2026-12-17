@@ -23,6 +23,9 @@ var (
 	ErrNoPassword = errors.New("password: account has no password")
 	// ErrPasswordTooShort means the new password is below the minimum length
 	ErrPasswordTooShort = errors.New("password: new password too short")
+	// ErrPasswordChanged means another request changed the password between
+	// verifying the current one and writing the new one
+	ErrPasswordChanged = errors.New("password: password changed by another request")
 )
 
 // TODO: maybe we could make this a configuration?
@@ -126,7 +129,12 @@ func (s *Service) ChangePassword(ctx context.Context, userID pgtype.UUID, curren
 	if err != nil {
 		return fmt.Errorf("changePassword: %w", err)
 	}
-	if err := s.store.UpsertCredential(ctx, userID, hash); err != nil {
+	// write only over the hash that was just verified, so of two concurrent
+	// changes with the same current password exactly one wins
+	if err := s.store.ReplacePasswordHash(ctx, userID, cred.PasswordHash, hash); err != nil {
+		if errors.Is(err, postgres.ErrNotFound) {
+			return ErrPasswordChanged
+		}
 		return fmt.Errorf("changePassword: %w", err)
 	}
 	return nil
