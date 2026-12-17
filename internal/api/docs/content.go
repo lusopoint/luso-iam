@@ -181,7 +181,7 @@ func apiGroups() []EndpointGroup {
 		},
 		{
 			Title: "OAuth 2.0 / OpenID Connect provider",
-			Intro: "The authorization-server surface. Supported flows: Authorization Code with PKCE, Client Credentials, and Refresh Token. A refresh token stops working when the user is locked, disabled or deleted, or when the session it was issued through is signed out.",
+			Intro: "The authorization-server surface. Supported flows: Authorization Code with PKCE, Client Credentials, and Refresh Token. A refresh token stops working when the user is locked, disabled or deleted, when the session it was issued through is signed out from the account page, or when an admin revokes the user's sessions. A plain sign-out (/cas/logout) ends only the browser session: apps keep their refresh tokens until those expire.",
 			Items: []Endpoint{
 				{"GET", "/oauth2/authorize", AccessSession, "Authorization endpoint. Starts the code flow. Requires a user session."},
 				{"POST", "/oauth2/authorize", AccessSession, "Consent submission for the authorization endpoint."},
