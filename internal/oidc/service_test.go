@@ -795,6 +795,47 @@ func TestRefreshTokens_WaitsForRevocationInFlight(t *testing.T) {
 	}
 }
 
+func TestExchangeCode_RejectedWhenSessionExpiresDuringLockWait(t *testing.T) {
+	// the exchange's transaction starts, then waits for the user lock; the
+	// session expires during that wait and nothing revokes it: the expiry
+	// check must use the time it runs, not the time the transaction began
+	ctx := context.Background()
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+	code, verifier := issueCode(t, svc, client, user, sess, nil)
+
+	tx, err := sharedStore.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, user.ID); err != nil {
+		t.Fatalf("lock user: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.ExchangeCode(ctx, client.ID, secret, code, client.RedirectURIs[0], verifier)
+		done <- err
+	}()
+	waitForLockWait(t)
+
+	// expire the session after the exchange's transaction began
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET expires_at = clock_timestamp() WHERE id = $1`, sess.ID); err != nil {
+		t.Fatalf("expire session: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	if err := <-done; !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("got %v, want ErrInvalidGrant", err)
+	}
+}
+
 func TestRevokeUserSession_WaitsForIssuanceInFlight(t *testing.T) {
 	// a device sign-out that overlaps a refresh must also revoke the token
 	// that refresh is about to commit
