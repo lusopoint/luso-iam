@@ -88,6 +88,69 @@ func (s *Store) RevokeSession(ctx context.Context, id pgtype.UUID) error {
 	return nil
 }
 
+// RevokeUserSession revokes one active session of userId, and the OIDC
+// refresh tokens issued through it, so the apps signed in on that device lose access too
+func (s *Store) RevokeUserSession(ctx context.Context, userID, sessionID pgtype.UUID) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE sessions SET revoked_at = now()
+		 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()`,
+		sessionID, userID)
+	if err != nil {
+		return fmt.Errorf("revoke user session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE oidc_refresh_tokens SET revoked_at = now()
+		 WHERE session_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+		sessionID, userID); err != nil {
+		return fmt.Errorf("revoke session refresh tokens: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
+}
+
+// RevokeOtherSessionsForUser signs userId out everywhere but keepId, it
+// revokes their other sessions and every OIDC refresh token not issued
+// through keepID, including tokens whose session was already cleaned up
+func (s *Store) RevokeOtherSessionsForUser(ctx context.Context, userID, keepID pgtype.UUID) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE sessions SET revoked_at = now()
+		 WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+		userID, keepID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke other sessions: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE oidc_refresh_tokens SET revoked_at = now()
+		 WHERE user_id = $1 AND revoked_at IS NULL
+		   AND (session_id IS NULL OR session_id <> $2)`,
+		userID, keepID); err != nil {
+		return 0, fmt.Errorf("revoke other refresh tokens: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit tx: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // DeleteExpiredSessions helper for the cleanup service
 // it removes sessions whose absolute expiry passed more than an hour ago
 // deletion is keyed on expires_at only, never on revoked_at

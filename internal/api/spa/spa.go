@@ -3,6 +3,7 @@ package spa
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -21,57 +22,84 @@ func mustSub(f fs.FS, dir string) fs.FS {
 	return sub
 }
 
-// Register attaches /admin/ catch-all routes to mux
+// appPrefix is where the react app lives, it matches the Vite base and the
+// pwa scope (web/vite.config.ts)
+// the JSON APIs stay where they are (/account/v1, /admin/v1)
+// they are registered by their own packages
+const appPrefix = "/account/"
+
+// Register attaches the react app built from web/ to mux
 func Register(mux *http.ServeMux) {
-	h := &handler{fs: distRoot}
-	mux.Handle("GET /admin/", h)
-	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/", http.StatusMovedPermanently)
+	register(mux, distRoot)
+}
+
+func register(mux *http.ServeMux, dist fs.FS) {
+	mux.Handle("GET "+appPrefix, &handler{fs: dist})
+	mux.HandleFunc("GET /account", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, appPrefix, http.StatusMovedPermanently)
 	})
 }
 
-// handler serves SPA assets and falls back to index.html for client routes
+// handler serves the app, its static files, and index.html for every
+// client route (/account/devices, /account/admin/users/123, ...)
 type handler struct {
 	fs fs.FS
 }
 
+const index = "index.html"
+
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/admin/v1/") {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}`))
+	// unknown API routes under the app's prefix answer JSON, never the HTML shell
+	if strings.HasPrefix(r.URL.Path, appPrefix+"v1/") {
+		writeNotFoundJSON(w)
 		return
 	}
 
-	relPath := strings.TrimPrefix(r.URL.Path, "/admin/")
+	relPath := strings.TrimPrefix(r.URL.Path, appPrefix)
 	if relPath == "" {
-		relPath = "index.html"
+		relPath = index
 	}
 
-	f, err := h.fs.Open(relPath)
-	if err == nil {
-		defer f.Close()
-		info, statErr := f.Stat()
-		if statErr == nil && !info.IsDir() {
-			setCacheHeaders(w, relPath)
-			if strings.HasSuffix(relPath, ".webmanifest") {
-				w.Header().Set("Content-Type", "application/manifest+json")
+	// only names that can be files are looked up
+	if fs.ValidPath(relPath) {
+		f, err := h.fs.Open(relPath)
+		if err == nil {
+			defer f.Close()
+			info, statErr := f.Stat()
+			if statErr == nil && !info.IsDir() {
+				setCacheHeaders(w, relPath)
+				if strings.HasSuffix(relPath, ".webmanifest") {
+					w.Header().Set("Content-Type", "application/manifest+json")
+				}
+				http.ServeFileFS(w, r, h.fs, relPath)
+				return
 			}
-			http.ServeFileFS(w, r, h.fs, relPath)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Error("spa: open file", "path", relPath, "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 	}
 
-	if !errors.Is(err, fs.ErrNotExist) && err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
 	if isAssetPath(relPath) {
 		http.NotFound(w, r)
 		return
 	}
-	setCacheHeaders(w, "index.html")
-	http.ServeFileFS(w, r, h.fs, "index.html")
+
+	// the entry is missing when the server was built without `make web-build`
+	if _, err := fs.Stat(h.fs, index); err != nil {
+		http.Error(w, "web UI not built, run `make web-build`", http.StatusNotFound)
+		return
+	}
+	setCacheHeaders(w, index)
+	http.ServeFileFS(w, r, h.fs, index)
+}
+
+func writeNotFoundJSON(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(`{"type":"about:blank","title":"Not Found","status":404,"code":"not_found"}`))
 }
 
 // isAssetPath reports whether p looks like a file request (has an

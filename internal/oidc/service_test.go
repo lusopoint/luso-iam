@@ -16,11 +16,6 @@ import (
 	"github.com/lusopoint/lusoiam/internal/store/postgrestest"
 )
 
-// sharedStore is provisioned once in TestMain and reused by every test in
-// this file spinning up a fresh Postgres container per test would make
-// this suite unbearably slow. Every test must therefore use unique
-// fixture values (see clientParams/newTestUser below); none of them may
-// assume the database starts empty.
 var sharedStore *postgres.Store
 
 func TestMain(m *testing.M) {
@@ -535,6 +530,127 @@ func TestRefreshTokens_CannotExpandScope(t *testing.T) {
 	_, err = svc.RefreshTokens(context.Background(), client.ID, secret, tok.RefreshToken, []string{"profile"})
 	if !errors.Is(err, ErrInvalidScope) {
 		t.Errorf("got %v, want ErrInvalidScope for a scope-expansion attempt", err)
+	}
+}
+
+// issueRefreshToken runs the authorization_code grant for user through sess
+// and returns the refresh token it issued
+func issueRefreshToken(t *testing.T, svc *Service, client *postgres.OIDCClient, secret string, user *postgres.User, sess *postgres.Session) string {
+	t.Helper()
+	code, verifier := issueCode(t, svc, client, user, sess, nil)
+	tok, err := svc.ExchangeCode(context.Background(), client.ID, secret, code, client.RedirectURIs[0], verifier)
+	if err != nil {
+		t.Fatalf("ExchangeCode: %v", err)
+	}
+	if tok.RefreshToken == "" {
+		t.Fatal("expected a refresh token (offline_access scope was granted)")
+	}
+	return tok.RefreshToken
+}
+
+func TestRefreshTokens_RejectedForInactiveUser(t *testing.T) {
+	// a refresh token issued while the account was active must stop working
+	// once an admin locks or disables it
+	for _, status := range []string{"disabled", "locked"} {
+		t.Run(status, func(t *testing.T) {
+			svc := newTestService(t)
+			client, secret := newTestClient(t, clientOpts{})
+			user := newTestUser(t)
+			rt := issueRefreshToken(t, svc, client, secret, user, newTestSession(t, user.ID))
+
+			if _, err := sharedStore.UpdateUser(context.Background(), postgres.UpdateUserParams{
+				ID: user.ID, Status: &status,
+			}); err != nil {
+				t.Fatalf("set status %s: %v", status, err)
+			}
+
+			if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, rt, nil); !errors.Is(err, ErrInvalidGrant) {
+				t.Errorf("got %v, want ErrInvalidGrant", err)
+			}
+		})
+	}
+}
+
+func TestRefreshTokens_RejectedForDeletedUser(t *testing.T) {
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	rt := issueRefreshToken(t, svc, client, secret, user, newTestSession(t, user.ID))
+
+	if err := sharedStore.SoftDeleteUser(context.Background(), user.ID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+
+	if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, rt, nil); !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("got %v, want ErrInvalidGrant", err)
+	}
+}
+
+func TestRefreshTokens_RevokedWhenSignedOutEverywhere(t *testing.T) {
+	// password reset, admin lock/delete and "revoke all sessions" all go
+	// through RevokeAllSessionsForUser: apps must lose access too
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	rtA := issueRefreshToken(t, svc, client, secret, user, newTestSession(t, user.ID))
+	rtB := issueRefreshToken(t, svc, client, secret, user, newTestSession(t, user.ID))
+
+	if _, err := sharedStore.RevokeAllSessionsForUser(context.Background(), user.ID); err != nil {
+		t.Fatalf("RevokeAllSessionsForUser: %v", err)
+	}
+
+	for name, rt := range map[string]string{"session A": rtA, "session B": rtB} {
+		if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, rt, nil); !errors.Is(err, ErrInvalidGrant) {
+			t.Errorf("%s: got %v, want ErrInvalidGrant", name, err)
+		}
+	}
+}
+
+func TestRefreshTokens_RevokedWithTheirSession(t *testing.T) {
+	// "sign out" on one device (account page) cuts off the apps signed in
+	// through that session only
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sessA := newTestSession(t, user.ID)
+	rtA := issueRefreshToken(t, svc, client, secret, user, sessA)
+	rtB := issueRefreshToken(t, svc, client, secret, user, newTestSession(t, user.ID))
+
+	if err := sharedStore.RevokeUserSession(context.Background(), user.ID, sessA.ID); err != nil {
+		t.Fatalf("RevokeUserSession: %v", err)
+	}
+
+	if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, rtA, nil); !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("token from the revoked session: got %v, want ErrInvalidGrant", err)
+	}
+	if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, rtB, nil); err != nil {
+		t.Errorf("token from the other session should still work: %v", err)
+	}
+}
+
+func TestRefreshTokens_RevokedWithOtherSessions(t *testing.T) {
+	// "sign out of all other devices" and a self-service password change
+	// keep the current session and its apps, and cut off everything else
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	current := newTestSession(t, user.ID)
+	rtCurrent := issueRefreshToken(t, svc, client, secret, user, current)
+	rtOther := issueRefreshToken(t, svc, client, secret, user, newTestSession(t, user.ID))
+
+	n, err := sharedStore.RevokeOtherSessionsForUser(context.Background(), user.ID, current.ID)
+	if err != nil {
+		t.Fatalf("RevokeOtherSessionsForUser: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("revoked %d sessions, want 1", n)
+	}
+
+	if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, rtOther, nil); !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("token from the other session: got %v, want ErrInvalidGrant", err)
+	}
+	if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, rtCurrent, nil); err != nil {
+		t.Errorf("token from the current session should still work: %v", err)
 	}
 }
 

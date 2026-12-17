@@ -191,12 +191,29 @@ func (s *Store) ListSessionsForUser(ctx context.Context, userID pgtype.UUID) ([]
 	return sessions, nil
 }
 
+// RevokeAllSessionsForUser signs userId out everywhere, it revokes every
+// session and every OIDC refresh token issued to them
 func (s *Store) RevokeAllSessionsForUser(ctx context.Context, userID pgtype.UUID) (int64, error) {
-	tag, err := s.pool.Exec(ctx,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx,
 		`UPDATE sessions SET revoked_at = now()
 		 WHERE user_id = $1 AND revoked_at IS NULL`, userID)
 	if err != nil {
 		return 0, fmt.Errorf("revoke user sessions: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE oidc_refresh_tokens SET revoked_at = now()
+		 WHERE user_id = $1 AND revoked_at IS NULL`, userID); err != nil {
+		return 0, fmt.Errorf("revoke user refresh tokens: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit tx: %w", err)
 	}
 	return tag.RowsAffected(), nil
 }
