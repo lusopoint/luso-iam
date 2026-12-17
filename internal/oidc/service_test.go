@@ -672,6 +672,46 @@ func TestExchangeCode_RejectedAfterSessionSignedOut(t *testing.T) {
 	}
 }
 
+func TestExchangeCode_RejectedForInactiveUser(t *testing.T) {
+	// the status is set straight in the database, so the session stays signed
+	// in: the user check must refuse the code on its own (an account disabled
+	// before disabling also signed it out still has its sessions)
+	for _, status := range []string{"disabled", "pending"} {
+		t.Run(status, func(t *testing.T) {
+			svc := newTestService(t)
+			client, secret := newTestClient(t, clientOpts{})
+			user := newTestUser(t)
+			code, verifier := issueCode(t, svc, client, user, newTestSession(t, user.ID), nil)
+
+			if _, err := sharedStore.Pool().Exec(context.Background(),
+				`UPDATE users SET status = $2 WHERE id = $1`, user.ID, status); err != nil {
+				t.Fatalf("set status: %v", err)
+			}
+
+			if _, err := svc.ExchangeCode(context.Background(), client.ID, secret, code, client.RedirectURIs[0], verifier); !errors.Is(err, ErrInvalidGrant) {
+				t.Errorf("got %v, want ErrInvalidGrant", err)
+			}
+		})
+	}
+}
+
+func TestExchangeCode_RejectedForDeletedUser(t *testing.T) {
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	code, verifier := issueCode(t, svc, client, user, newTestSession(t, user.ID), nil)
+
+	// straight in the database, so only the user check can refuse the code
+	if _, err := sharedStore.Pool().Exec(context.Background(),
+		`UPDATE users SET deleted_at = now() WHERE id = $1`, user.ID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+
+	if _, err := svc.ExchangeCode(context.Background(), client.ID, secret, code, client.RedirectURIs[0], verifier); !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("got %v, want ErrInvalidGrant", err)
+	}
+}
+
 func TestExchangeCode_RejectedAfterSessionExpired(t *testing.T) {
 	// a code outlives its session when it is issued shortly before the session
 	// ends: it must not mint tokens once the session has expired

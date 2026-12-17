@@ -205,7 +205,17 @@ func (s *Service) ExchangeCode(
 
 	user, err := s.store.GetUserByID(ctx, authCode.UserID)
 	if err != nil {
+		if errors.Is(err, postgres.ErrNotFound) {
+			// the account was deleted after the code was issued
+			return nil, ErrInvalidGrant
+		}
 		return nil, fmt.Errorf("load user: %w", err)
+	}
+	// disabling a user also signs out their sessions, which the session check
+	// in issueTokens catches, this does not rely on it: an account that is not
+	// active gets no tokens, the same rule as RefreshTokens
+	if user.Status != "active" {
+		return nil, ErrInvalidGrant
 	}
 
 	return s.issueTokens(ctx, client, user, &authCode.SessionID, authCode)
