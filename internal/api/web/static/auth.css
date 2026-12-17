@@ -191,7 +191,7 @@ input::placeholder {
 /* Buttons */
 
 .btn,
-button[type="submit"] {
+button:where([type="submit"]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -218,12 +218,12 @@ button[type="submit"] {
 }
 
 .btn:hover,
-button[type="submit"]:hover {
+button:where([type="submit"]):hover {
   box-shadow: 0 0 10px rgba(var(--primary-rgb), 0.5);
 }
 
 .btn:active,
-button[type="submit"]:active {
+button:where([type="submit"]):active {
   transform: scale(0.985);
 }
 
