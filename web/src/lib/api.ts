@@ -17,7 +17,7 @@ export class ApiError extends Error {
   }
 }
 
-interface RequestOpts {
+export interface RequestOpts {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   query?: Record<string, string | number | undefined>
   body?: unknown
@@ -25,9 +25,17 @@ interface RequestOpts {
   signal?: AbortSignal
 }
 
-const request = async <T>(path: string, opts: RequestOpts = {}): Promise<T> => {
+// createRequest returns a JSON request function for one API base path
+// ('/admin/v1', '/account/v1'), both share the CSRF and Problem handling below
+export const createRequest =
+  (base: string) =>
+  <T>(path: string, opts: RequestOpts = {}): Promise<T> =>
+    send<T>(buildURL(base, path, opts.query), opts)
+
+const request = createRequest(ADMIN_BASE)
+
+const send = async <T>(url: string, opts: RequestOpts): Promise<T> => {
   const method = opts.method ?? 'GET'
-  const url = buildURL(path, opts.query)
 
   const headers: Record<string, string> = { Accept: 'application/json' }
   let body: BodyInit | undefined
@@ -92,8 +100,12 @@ const request = async <T>(path: string, opts: RequestOpts = {}): Promise<T> => {
   return parsed as T
 }
 
-function buildURL(path: string, query?: RequestOpts['query']): string {
-  const full = path.startsWith('http') ? path : `${ADMIN_BASE}${path}`
+function buildURL(
+  base: string,
+  path: string,
+  query?: RequestOpts['query'],
+): string {
+  const full = path.startsWith('http') ? path : `${base}${path}`
   if (!query) return full
   const search = new URLSearchParams()
   for (const [k, v] of Object.entries(query)) {

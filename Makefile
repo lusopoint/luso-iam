@@ -152,7 +152,7 @@ grant-admin: ## promote a user to admin: make grant-admin email=l@mail.com
 	@[ -n "$(email)" ] || (echo "usage: make grant-admin email=user@example.com" && exit 1)
 	@psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -c \
 	  "UPDATE users SET is_admin = true WHERE email = '$(email)' RETURNING id, email, is_admin;"
-	@echo "Promotion complete. The user can now sign in at /cas/login and access /admin."
+	@echo "Promotion complete. The user can now sign in at /cas/login and access /account/admin."
 
 seed-user: ## create a user: make seed-user email=l@main.com password=password123 [admin=1] [name="lee"]
 	@[ -n "$(email)" ]    || (echo "usage: make seed-user email=... password=... [admin=1] [name=...]" && exit 1)
