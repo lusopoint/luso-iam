@@ -24,6 +24,9 @@ deployments/iam.dump
 web/node_modules/
 web/.vite/
 web/dist/assets/
+# stale tsc output from older working trees, vite would load it instead of vite.config.ts
+web/vite.config.js
+web/vite.config.d.ts
 
 # Docs / local-only, not needed inside the image
 *.md
