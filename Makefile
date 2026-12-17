@@ -126,6 +126,7 @@ web-format: web-install ## Auto-fix Biome lint + formatting in the SPA
 
 web-clean: ## Remove web/dist (resets to stub on next web-build)
 	rm -rf $(WEB_DIR)/dist/assets
+	rm -f $(WEB_DIR)/vite.config.js $(WEB_DIR)/vite.config.d.ts
 	git checkout $(WEB_DIR)/dist/index.html 2>/dev/null || true
 
 # key management
