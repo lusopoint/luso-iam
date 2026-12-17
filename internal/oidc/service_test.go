@@ -672,6 +672,25 @@ func TestExchangeCode_RejectedAfterSessionSignedOut(t *testing.T) {
 	}
 }
 
+func TestExchangeCode_RejectedAfterSessionExpired(t *testing.T) {
+	// a code outlives its session when it is issued shortly before the session
+	// ends: it must not mint tokens once the session has expired
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+	code, verifier := issueCode(t, svc, client, user, sess, nil)
+
+	if _, err := sharedStore.Pool().Exec(context.Background(),
+		`UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = $1`, sess.ID); err != nil {
+		t.Fatalf("expire session: %v", err)
+	}
+
+	if _, err := svc.ExchangeCode(context.Background(), client.ID, secret, code, client.RedirectURIs[0], verifier); !errors.Is(err, ErrInvalidGrant) {
+		t.Errorf("got %v, want ErrInvalidGrant", err)
+	}
+}
+
 // waitForLockWait waits until another connection to the test database is
 // blocked on a row lock, so a test knows a goroutine reached the lock
 func waitForLockWait(t *testing.T) {

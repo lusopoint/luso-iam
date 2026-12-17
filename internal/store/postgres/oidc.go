@@ -257,8 +257,9 @@ func (s *Store) GetOIDCRefreshToken(ctx context.Context, id string) (*OIDCRefres
 // IssueOIDCTokensParams is the token set of one token response
 type IssueOIDCTokensParams struct {
 	UserID pgtype.UUID
-	// ActiveSessionID, when set, must name a session that is not revoked:
-	// an authorization code is only redeemed while its session is signed in
+	// ActiveSessionID, when set, must name a session that is neither revoked
+	// nor expired: an authorization code is only redeemed while its session
+	// is signed in
 	ActiveSessionID *pgtype.UUID
 	// RotateRefreshTokenID, when set, is the refresh token being exchanged:
 	// it must still be active, and it is marked rotated in the same transaction
@@ -277,8 +278,8 @@ type IssueOIDCTokensParams struct {
 // revokes them too, a signed-out device never keeps a token minted around
 // the time it was signed out
 //
-// returns ErrNotFound when the session is revoked or the refresh token is no
-// longer active (rotated, revoked or expired)
+// returns ErrNotFound when the session is revoked or expired, or the refresh
+// token is no longer active (rotated, revoked or expired)
 func (s *Store) IssueOIDCTokens(ctx context.Context, p IssueOIDCTokensParams) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -293,7 +294,7 @@ func (s *Store) IssueOIDCTokens(ctx context.Context, p IssueOIDCTokensParams) er
 	if p.ActiveSessionID != nil {
 		var revoked bool
 		err := tx.QueryRow(ctx,
-			`SELECT revoked_at IS NOT NULL FROM sessions WHERE id = $1`,
+			`SELECT revoked_at IS NOT NULL OR expires_at <= now() FROM sessions WHERE id = $1`,
 			*p.ActiveSessionID).Scan(&revoked)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && revoked) {
 			return ErrNotFound
