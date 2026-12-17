@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	apiaccount "github.com/lusopoint/lusoiam/internal/api/account"
 	apiadmin "github.com/lusopoint/lusoiam/internal/api/admin"
 	apicas "github.com/lusopoint/lusoiam/internal/api/cas"
 	apidocs "github.com/lusopoint/lusoiam/internal/api/docs"
@@ -307,22 +308,28 @@ func run() error {
 		BaseURL:    cfg.BaseURL,
 	}).Register(mux)
 
+	// the react app at /account/ (the admin console at /account/admin/)
 	// admin, serves the react from web/dist embedded at compile time
 	apispa.Register(mux)
 
 	// self documentation at GET /docs (gated by DOCS_ENABLED)
 	apidocs.New(apidocs.Config{Enabled: cfg.DocsEnabled}).Register(mux)
 
-	// redirect to /admin
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/", http.StatusFound)
-	})
+	// api behind the /account/
+	apiaccount.New(apiaccount.Config{
+		Store:             store,
+		Sessions:          sessionSvc,
+		Password:          passwordSvc,
+		Audit:             auditSvc,
+		BaseURL:           cfg.BaseURL,
+		MinPasswordLength: pwResetSvc.MinPasswordLength(),
+	}).Register(mux)
 
 	// parse TRUSTED_PROXIES once and share across middlewares that
 	// need to derive the real client IP from X-Forwarded-For
 	trustedProxies := middleware.NewTrustedProxies(strings.Join(cfg.TrustedProxies, ","))
 
-	// Rate limiters
+	// rate limiters
 	loginLimiter := middleware.NewLimiter(5, time.Minute)
 	tokenLimiter := middleware.NewLimiter(20, time.Minute)
 	defer loginLimiter.Close()
@@ -390,6 +397,15 @@ func run() error {
 					w.Header().Set("Content-Type", "application/problem+json")
 					w.WriteHeader(http.StatusTooManyRequests)
 					_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"mfa challenge rate limit exceeded; wait and try again"}`))
+					return
+				}
+			case r.Method == "POST" && r.URL.Path == "/account/v1/password":
+				ip := trustedProxies.ClientIP(r)
+				if ok, retry := loginLimiter.Allow("account-password:" + ip); !ok {
+					w.Header().Set("Retry-After", strconv.Itoa(retry))
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"password change rate limit exceeded; wait and try again"}`))
 					return
 				}
 			case r.Method == "POST" && r.URL.Path == "/oauth2/token":

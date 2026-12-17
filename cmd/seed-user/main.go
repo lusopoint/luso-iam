@@ -125,7 +125,7 @@ func run(email, password, username, displayName string, admin bool) error {
 		email, uuidString(user.ID), admin)
 	fmt.Printf("\nSign in at: http://localhost:8080/cas/login\n")
 	if admin {
-		fmt.Printf("Then visit: http://localhost:8080/admin/\n")
+		fmt.Printf("Then visit: http://localhost:8080/account/admin/\n")
 	}
 	return nil
 }

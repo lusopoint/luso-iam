@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -304,6 +305,14 @@ func (h *Handler) updateUser(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusInternalServerError, "internal_error",
 			"Could not update user.")
 		return
+	}
+
+	// disabling an account here must end its access the way the lock action does
+	// otherwise it would keep the browser session active, being able to sign in to other oidc and cas apps
+	if req.Status != nil && *req.Status != "active" {
+		if _, err := h.store.RevokeAllSessionsForUser(r.Context(), id); err != nil {
+			slog.Error("admin: revoke sessions of disabled user", "err", err)
+		}
 	}
 
 	h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
