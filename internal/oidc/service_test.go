@@ -676,7 +676,7 @@ func TestExchangeCode_RejectedForInactiveUser(t *testing.T) {
 	// the status is set straight in the database, so the session stays signed
 	// in: the user check must refuse the code on its own (an account disabled
 	// before disabling also signed it out still has its sessions)
-	for _, status := range []string{"disabled", "pending"} {
+	for _, status := range []string{"disabled", "locked"} {
 		t.Run(status, func(t *testing.T) {
 			svc := newTestService(t)
 			client, secret := newTestClient(t, clientOpts{})
