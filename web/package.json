@@ -21,6 +21,14 @@
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.5"
   },
+  "overrides": {
+    "glob": {
+      "minimatch": "^11.0.1"
+    },
+    "workbox-build": {
+      "glob": "^14.0.7"
+    }
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
     "@tailwindcss/vite": "^4.3.5",
