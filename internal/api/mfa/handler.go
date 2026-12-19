@@ -3,6 +3,7 @@ package mfa
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -238,6 +239,10 @@ func (h *Handler) challengeWebAuthnFinish(w http.ResponseWriter, r *http.Request
 	// return the redirect URL
 	dest, err := h.finishChallenge(w, r, ch, userID, []string{"pwd", "hwk"})
 	if err != nil {
+		if errors.Is(err, session.ErrUserInactive) {
+			http.Error(w, "Your account has been disabled. Contact your administrator.", http.StatusForbidden)
+			return
+		}
 		http.Error(w, "could not complete sign-in", http.StatusInternalServerError)
 		return
 	}
@@ -465,6 +470,10 @@ func (h *Handler) completeChallenge(
 ) {
 	dest, err := h.finishChallenge(w, r, ch, userID, amr)
 	if err != nil {
+		if errors.Is(err, session.ErrUserInactive) {
+			http.Error(w, "Your account has been disabled. Contact your administrator.", http.StatusForbidden)
+			return
+		}
 		slog.Error("mfa: complete challenge", "err", err)
 		http.Error(w, "could not complete sign-in", http.StatusInternalServerError)
 		return

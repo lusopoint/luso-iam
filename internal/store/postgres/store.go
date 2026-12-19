@@ -12,6 +12,12 @@ import (
 // higher layers translate this to HTTP 404 or domain-specific errors
 var ErrNotFound = errors.New("store: not found")
 
+// ErrUserInactive is returned by CreateSessionForActiveUser when the user
+// is disabled, locked or deleted at the moment the session would be created.
+// It lets the sign-in paths fail closed instead of minting a session for an
+// account that has just been taken out of service.
+var ErrUserInactive = errors.New("store: user is not active")
+
 // Store is the data-access layer, methods are grouped by entity into
 // separate files (users.go, sessions.go, ...) but share the underlying pool exposed here
 //

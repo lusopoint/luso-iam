@@ -418,7 +418,17 @@ func (s *Service) UserInfo(ctx context.Context, accessToken string) (map[string]
 
 	user, err := s.store.GetUserByID(ctx, *at.UserID)
 	if err != nil {
+		// a deleted user is gone (GetUserByID excludes deleted_at)
+		if errors.Is(err, postgres.ErrNotFound) {
+			return nil, ErrInvalidToken
+		}
 		return nil, fmt.Errorf("load user: %w", err)
+	}
+	// nothing revokes access tokens when an account is disabled, so a token
+	// issued while active would otherwise keep returning claims until it
+	// expires; fail closed for a non-active user
+	if user.Status != "active" {
+		return nil, ErrInvalidToken
 	}
 
 	return s.buildUserClaims(user, at.Scopes), nil

@@ -126,7 +126,18 @@ func (s *Service) Validate(ctx context.Context, ticketID, serviceURL string) (*V
 
 	user, err := s.store.GetUserByID(ctx, sess.UserID)
 	if err != nil {
+		// a deleted user is gone (GetUserByID excludes deleted_at); the
+		// ticket is worthless, don't leak the distinction
+		if errors.Is(err, postgres.ErrNotFound) {
+			return nil, ErrInvalidTicket
+		}
 		return nil, fmt.Errorf("load user: %w", err)
+	}
+	// defence in depth against a session that outlived a disable (for
+	// example one created in the TOCTOU window): never release attributes
+	// for an account that is no longer active
+	if user.Status != "active" {
+		return nil, ErrInvalidTicket
 	}
 
 	svc, err := s.store.FindCASServiceForURL(ctx, t.ServiceURL)
