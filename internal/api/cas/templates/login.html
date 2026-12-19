@@ -5,6 +5,30 @@
 
   {{ if .Error }}
   <div class="error" role="alert">{{ .Error }}</div>
+  {{ end }} {{/* Passkey sign-in, shown by the script below once the browser
+  supports it, so a page without JavaScript keeps only the password form */}}
+  {{ if .PasskeyEnabled }}
+  <div class="webauthn-block" id="passkey-group" hidden>
+    <button id="passkey-btn" class="btn-secondary" type="button">
+      <svg
+        viewBox="0 0 24 24"
+        width="18"
+        height="18"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        aria-hidden="true"
+      >
+        <circle cx="7.5" cy="15.5" r="4.5" />
+        <path d="m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2" />
+      </svg>
+      Sign in with a passkey
+    </button>
+    <div id="wa-status" role="status" aria-live="polite"></div>
+    {{ if not .Providers }}
+    <div class="divider">or use your email and password</div>
+    {{ end }}
+  </div>
   {{ end }} {{/* Upstream SSO buttons */}} {{ if .Providers }}
   <div class="sso-group">
     {{ range .Providers }}
@@ -91,7 +115,7 @@
         name="email"
         required
         autofocus
-        autocomplete="username"
+        autocomplete="{{ if .PasskeyEnabled }}username webauthn{{ else }}username{{ end }}"
         value="{{ .Email }}"
       />
     </div>
@@ -125,4 +149,7 @@
   </p>
   {{ end }}
 </main>
-{{end}}
+{{end}} {{define "scripts"}} {{ if .PasskeyEnabled }}
+<script src="/static/webauthn.js"></script>
+<script src="/static/passkey-login.js"></script>
+{{ end }} {{end}}
