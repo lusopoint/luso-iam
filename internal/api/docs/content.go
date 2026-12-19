@@ -145,7 +145,7 @@ func guides() []Guide {
 				},
 				{
 					Title: "Put the server behind TLS",
-					Body:  "The server speaks HTTP. Terminate HTTPS in front. Use a reverse proxy (Caddy is the documented companion; Traefik also works) or a tunnel (for example, Cloudflare) that points at the container's HTTP port. Set BASE_URL to the public https URL. BASE_URL must match what the proxy serves.",
+					Body:  "The server speaks HTTP. Terminate HTTPS in front. Use a reverse proxy (Caddy is the documented companion; Traefik also works) or a tunnel (for example, Cloudflare) that points at the container's HTTP port. Set BASE_URL to the public https URL. BASE_URL must match what the proxy serves. If Cloudflare is in front, turn off Rocket Loader and Email Obfuscation for the LusoIAM hostname. A Configuration Rule scoped to that hostname is enough. Both inject scripts without the page's CSP nonce. The browser blocks them, and the passkey buttons stop working.",
 				},
 				{
 					Title: "Start the stack",
@@ -198,6 +198,8 @@ func apiGroups() []EndpointGroup {
 			Items: []Endpoint{
 				{"GET", "/cas/login", AccessPublic, "CAS login. Authenticates the user. Issues a service ticket for the requested service."},
 				{"POST", "/cas/login", AccessPublic, "Credential submission for CAS login."},
+				{"POST", "/cas/login/passkey/begin", AccessPublic, "Starts a passkey sign-in without a password. Returns WebAuthn options that require user verification (fingerprint, face, or PIN)."},
+				{"POST", "/cas/login/passkey/finish", AccessPublic, "Completes a passkey sign-in. Takes the login page's service, next, and rd as query parameters. The session counts as MFA (acr 1, amr hwk and mfa), so no second step follows. Each challenge signs in once. A temporary password lockout does not block it; a locked or disabled account does."},
 				{"GET", "/cas/logout", AccessSession, "Ends the session (single logout)."},
 				{"GET", "/cas/validate", AccessSpec, "CAS 1.0 ticket validation (plain text)."},
 				{"GET", "/cas/serviceValidate", AccessSpec, "CAS 2.0 ticket validation."},
@@ -472,6 +474,7 @@ func systems() []System {
 			Features: []string{
 				"TOTP (RFC 6238) with QR-code enrollment",
 				"WebAuthn / FIDO2 passkeys",
+				"Passkey sign-in without a password; the passkey must verify the user, so it counts as both factors",
 				"Single-use backup codes",
 				"Per-user and per-client (acr_values) enforcement; optional FORCE_MFA",
 			},

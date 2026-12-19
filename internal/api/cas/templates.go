@@ -28,6 +28,8 @@ type loginPageData struct {
 	Error         string
 	Providers     []providerInfo // enabled upstream SSO providers
 	SignupEnabled bool           // when true, render a "Create account" link
+	// PasskeyEnabled renders "Sign in with a passkey" (WebAuthn configured)
+	PasskeyEnabled bool
 }
 
 // providerInfo is passed to the login template for each upstream provider

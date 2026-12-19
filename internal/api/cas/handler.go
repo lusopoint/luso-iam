@@ -94,6 +94,8 @@ func New(cfg Config) *Handler {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /cas/login", h.loginGET)
 	mux.HandleFunc("POST /cas/login", h.loginPOST)
+	mux.HandleFunc("POST /cas/login/passkey/begin", h.passkeyBegin)
+	mux.HandleFunc("POST /cas/login/passkey/finish", h.passkeyFinish)
 	mux.HandleFunc("GET /cas/logout", h.logout)
 
 	// CAS 1.0 plain text response

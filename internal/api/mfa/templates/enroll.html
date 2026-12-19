@@ -11,7 +11,7 @@
       </div>
       <div class="meta">
         Added {{ .Created }}{{ if .LastUsed }} · last used {{ .LastUsed }}{{ end
-        }}
+        }}{{ if .Passwordless }} · signs in without a password{{ end }}
       </div>
     </div>
     <form
@@ -40,7 +40,7 @@
       </div>
       <div class="meta">
         Added {{ .Created }}{{ if .LastUsed }} · last used {{ .LastUsed }}{{ end
-        }}
+        }}{{ if .Passwordless }} · signs in without a password{{ end }}
       </div>
     </div>
     <form
@@ -68,6 +68,14 @@
     {{ end }}
   </div>
   <div id="wa-status"></div>
+  {{ if and .WebAuthnEnabled .WebAuthnMethods }}
+  <p class="empty">
+    Passkeys marked "signs in without a password" also work on the sign-in
+    page on their own. Keys added earlier show no mark: passkeys on a phone or
+    computer usually work anyway, a security key has to be removed and added
+    again.
+  </p>
+  {{ end }}
 
   <h2>Backup codes</h2>
   {{ if .HasBackupCodes }}
@@ -150,6 +158,11 @@
               new Uint8Array(cred.response.clientDataJSON),
             ),
           },
+          // credProps tells the server whether the key stored the account,
+          // which is what lets it sign in without a password
+          clientExtensionResults: cred.getClientExtensionResults
+            ? cred.getClientExtensionResults()
+            : {},
         };
 
         const finishResp = await fetch("/mfa/enroll/webauthn/finish", {

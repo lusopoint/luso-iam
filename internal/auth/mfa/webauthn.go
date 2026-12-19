@@ -90,7 +90,15 @@ func (s *Service) BeginWebAuthnRegistration(
 		return nil, err
 	}
 
-	opts, sessionData, err := s.webauthn.BeginRegistration(waUser)
+	opts, sessionData, err := s.webauthn.BeginRegistration(waUser,
+		// preferred, not required, so a security key that can't store the
+		// account can still be added as a second factor
+		wa.WithResidentKeyRequirement(protocol.ResidentKeyRequirementPreferred),
+		// the browser refuses a key the user has already added
+		wa.WithExclusions(wa.Credentials(waUser.creds).CredentialDescriptors()),
+		// the browser reports whether the key stored the account (rk)
+		wa.WithExtensions(wa.WithExtensionCredProps()),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("webauthn begin registration: %w", err)
 	}
@@ -145,15 +153,31 @@ func (s *Service) FinishWebAuthnRegistration(
 	}
 
 	method, err := s.store.CreateWebAuthnMethod(ctx, postgres.CreateWebAuthnMethodParams{
-		UserID:     user.ID,
-		Name:       name,
-		Credential: blob,
-		Counter:    int64(cred.Authenticator.SignCount),
+		UserID:       user.ID,
+		Name:         name,
+		Credential:   blob,
+		Counter:      int64(cred.Authenticator.SignCount),
+		Discoverable: discoverable(parsed, cred),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("persist credential: %w", err)
 	}
 	return method, nil
+}
+
+// discoverable reports whether a new key stored the account, so it can sign
+// in without a password. The browser says so through the credProps extension,
+// a synced passkey (backup eligible) always does, nil when neither tells us
+func discoverable(parsed *protocol.ParsedCredentialCreationData, cred *wa.Credential) *bool {
+	if cp := parsed.ClientExtensionResults.CredProps; cp != nil && cp.RK != nil {
+		rk := *cp.RK
+		return &rk
+	}
+	if cred.Flags.BackupEligible {
+		yes := true
+		return &yes
+	}
+	return nil
 }
 
 // BeginWebAuthnLogin starts the assertion ceremony for an already-known user

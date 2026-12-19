@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -11,7 +12,7 @@ import (
 
 const mfaMethodColumns = `
 	id, user_id, method, name,
-	secret, credential, counter,
+	secret, credential, counter, discoverable,
 	confirmed_at, last_used_at,
 	created_at, updated_at
 `
@@ -101,16 +102,19 @@ type CreateWebAuthnMethodParams struct {
 	Name       *string
 	Credential []byte
 	Counter    int64
+	// Discoverable reports whether the key can sign in without a password,
+	// nil when the browser did not say
+	Discoverable *bool
 }
 
 // CreateWebAuthnMethod inserts a WebAuthn credential as a confirmed method
 func (s *Store) CreateWebAuthnMethod(ctx context.Context, p CreateWebAuthnMethodParams) (*UserMFAMethod, error) {
 	rows, err := s.pool.Query(ctx,
 		`INSERT INTO user_mfa_methods
-		     (user_id, method, name, credential, counter, confirmed_at)
-		 VALUES ($1, 'webauthn', $2, $3, $4, now())
+		     (user_id, method, name, credential, counter, discoverable, confirmed_at)
+		 VALUES ($1, 'webauthn', $2, $3, $4, $5, now())
 		 RETURNING `+mfaMethodColumns,
-		p.UserID, p.Name, p.Credential, p.Counter)
+		p.UserID, p.Name, p.Credential, p.Counter, p.Discoverable)
 	if err != nil {
 		return nil, fmt.Errorf("insert webauthn method: %w", err)
 	}
@@ -130,6 +134,31 @@ func (s *Store) UpdateWebAuthnCounter(ctx context.Context, id pgtype.UUID, count
 		return fmt.Errorf("update webauthn counter: %w", err)
 	}
 	return nil
+}
+
+// ConsumeWebAuthnChallenge records a passkey sign-in challenge as used and
+// reports whether this call was the first to use it, so each challenge
+// signs in at most once even when the same response is sent twice at once
+func (s *Store) ConsumeWebAuthnChallenge(ctx context.Context, challengeHash []byte, expiresAt time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`INSERT INTO webauthn_used_challenges (challenge_hash, expires_at)
+		 VALUES ($1, $2) ON CONFLICT (challenge_hash) DO NOTHING`,
+		challengeHash, expiresAt)
+	if err != nil {
+		return false, fmt.Errorf("consume webauthn challenge: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// DeleteExpiredWebAuthnChallenges helper for the cleanup service, an expired
+// challenge is refused anyway, so its row is no longer needed
+func (s *Store) DeleteExpiredWebAuthnChallenges(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM webauthn_used_challenges WHERE expires_at < now() - interval '1 hour'`)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired webauthn_used_challenges: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // ConfirmMFAMethod marks an unconfirmed method as confirmed

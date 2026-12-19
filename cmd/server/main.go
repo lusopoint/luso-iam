@@ -350,6 +350,26 @@ func run() error {
 					_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"login rate limit exceeded; wait and try again"}`))
 					return
 				}
+			case r.Method == "POST" && r.URL.Path == "/cas/login/passkey/finish":
+				ip := trustedProxies.ClientIP(r)
+				if ok, retry := loginLimiter.Allow("passkey:" + ip); !ok {
+					w.Header().Set("Retry-After", strconv.Itoa(retry))
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"login rate limit exceeded; wait and try again"}`))
+					return
+				}
+			case r.Method == "POST" && r.URL.Path == "/cas/login/passkey/begin":
+				// every login page load starts a ceremony, so this gets the
+				// looser limit, finish (the actual sign-in) gets the login one
+				ip := trustedProxies.ClientIP(r)
+				if ok, retry := tokenLimiter.Allow("passkey-begin:" + ip); !ok {
+					w.Header().Set("Retry-After", strconv.Itoa(retry))
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"login rate limit exceeded; wait and try again"}`))
+					return
+				}
 			case r.Method == "POST" && r.URL.Path == "/password/forgot":
 				ip := trustedProxies.ClientIP(r)
 				if ok, retry := loginLimiter.Allow("forgot:" + ip); !ok {
@@ -527,6 +547,13 @@ func startCleanupService(ctx context.Context, store *postgres.Store, logger *slo
 				logger.Error("cleanup: password reset token sweep failed", "err", err)
 			} else if n > 0 {
 				logger.Info("cleanup: swept expired password reset tokens", "rows", n)
+			}
+
+			// used passkey sign-in challenges
+			if n, err := store.DeleteExpiredWebAuthnChallenges(sweepCtx); err != nil {
+				logger.Error("cleanup: webauthn challenge sweep failed", "err", err)
+			} else if n > 0 {
+				logger.Info("cleanup: swept expired webauthn challenges", "rows", n)
 			}
 
 			// email verification tokens
