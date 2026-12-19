@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,15 +18,7 @@ import (
 var sharedStore *postgres.Store
 
 func TestMain(m *testing.M) {
-	store, cleanup, err := postgrestest.Start(context.Background(), "iam_test_passwordreset")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "passwordreset: skipping integration tests, could not reach postgres (try `make compose-dev-up`): %v\n", err)
-		os.Exit(m.Run())
-	}
-	sharedStore = store
-	code := m.Run()
-	cleanup()
-	os.Exit(code)
+	postgrestest.Main(m, "iam_test_passwordreset", func(s *postgres.Store) { sharedStore = s })
 }
 
 type nopSender struct{}

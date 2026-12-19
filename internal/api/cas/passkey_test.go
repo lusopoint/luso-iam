@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -33,15 +32,7 @@ import (
 var sharedStore *postgres.Store
 
 func TestMain(m *testing.M) {
-	store, cleanup, err := postgrestest.Start(context.Background(), "iam_test_cas_api")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "cas: skipping integration tests, could not reach postgres (try `make compose-dev-up`): %v\n", err)
-		os.Exit(m.Run())
-	}
-	sharedStore = store
-	code := m.Run()
-	cleanup()
-	os.Exit(code)
+	postgrestest.Main(m, "iam_test_cas_api", func(s *postgres.Store) { sharedStore = s })
 }
 
 const (

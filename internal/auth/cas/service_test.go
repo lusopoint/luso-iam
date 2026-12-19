@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,15 +20,7 @@ import (
 var sharedStore *postgres.Store
 
 func TestMain(m *testing.M) {
-	store, cleanup, err := postgrestest.Start(context.Background(), "iam_test_cas")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "cas: skipping integration tests, could not reach postgres (try `make compose-dev-up`): %v\n", err)
-		os.Exit(0)
-	}
-	sharedStore = store
-	code := m.Run()
-	cleanup()
-	os.Exit(code)
+	postgrestest.Main(m, "iam_test_cas", func(s *postgres.Store) { sharedStore = s })
 }
 
 var seq int64
