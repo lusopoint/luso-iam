@@ -89,6 +89,13 @@ func New(c Config) (*Service, error) {
 			RPID:          c.WebAuthnRPID,
 			RPDisplayName: rpName,
 			RPOrigins:     c.WebAuthnOrigins,
+			// the library only sends the 5 min timeout to the browser by
+			// default, enforcing it also rejects a ceremony cookie that is
+			// replayed after the timeout
+			Timeouts: wa.TimeoutsConfig{
+				Login:        wa.TimeoutConfig{Enforce: true},
+				Registration: wa.TimeoutConfig{Enforce: true},
+			},
 		})
 		if err != nil {
 			// a bad RPID (for example an IP address in BASE_URL) must not stop

@@ -2,8 +2,11 @@ package cas
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/lusopoint/lusoiam/internal/audit"
 	authcas "github.com/lusopoint/lusoiam/internal/auth/cas"
@@ -74,16 +77,17 @@ func (h *Handler) loginGET(w http.ResponseWriter, r *http.Request) {
 
 	// show the login form
 	renderLogin(w, http.StatusOK, loginPageData{
-		CSRFToken:     middleware.CSRFTokenFromContext(r.Context()),
-		CSPNonce:      middleware.CSPNonceFromContext(r.Context()),
-		Service:       serviceURL,
-		Next:          nextURL,
-		Redirect:      redirectURL,
-		Renew:         renew,
-		Gateway:       gateway,
-		Error:         r.URL.Query().Get("error"), // set by federation callback on failure
-		Providers:     h.providers(),
-		SignupEnabled: h.signupEnabled,
+		CSRFToken:      middleware.CSRFTokenFromContext(r.Context()),
+		CSPNonce:       middleware.CSPNonceFromContext(r.Context()),
+		Service:        serviceURL,
+		Next:           nextURL,
+		Redirect:       redirectURL,
+		Renew:          renew,
+		Gateway:        gateway,
+		Error:          r.URL.Query().Get("error"), // set by federation callback on failure
+		Providers:      h.providers(),
+		SignupEnabled:  h.signupEnabled,
+		PasskeyEnabled: h.passkeysEnabled(),
 	})
 }
 
@@ -132,15 +136,16 @@ func (h *Handler) loginPOST(w http.ResponseWriter, r *http.Request) {
 			}))
 		}
 		renderLogin(w, http.StatusUnauthorized, loginPageData{
-			CSRFToken:     middleware.CSRFTokenFromContext(r.Context()),
-			CSPNonce:      middleware.CSPNonceFromContext(r.Context()),
-			Email:         email,
-			Service:       serviceURL,
-			Next:          nextURL,
-			Redirect:      redirectURL,
-			Renew:         renew,
-			Error:         msg,
-			SignupEnabled: h.signupEnabled,
+			CSRFToken:      middleware.CSRFTokenFromContext(r.Context()),
+			CSPNonce:       middleware.CSPNonceFromContext(r.Context()),
+			Email:          email,
+			Service:        serviceURL,
+			Next:           nextURL,
+			Redirect:       redirectURL,
+			Renew:          renew,
+			Error:          msg,
+			SignupEnabled:  h.signupEnabled,
+			PasskeyEnabled: h.passkeysEnabled(),
 		})
 		return
 	}
@@ -205,58 +210,94 @@ func (h *Handler) loginPOST(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// create session (single-factor: password only)
-	sess, err := h.sessions.Create(r.Context(), w, r, session.CreateParams{
-		UserID: user.ID,
-		ACR:    "0",
-		AMR:    []string{"pwd"},
-	})
+	dest, err := h.signIn(w, r, user.ID, loginTarget{
+		Service:  serviceURL,
+		Next:     nextURL,
+		Redirect: redirectURL,
+		Renew:    renew,
+	}, "0", []string{"pwd"}, map[string]any{"method": "password", "mfa": false})
 	if err != nil {
+		slog.Error("cas: password sign-in", "err", err)
+		msg := "Could not create a login session. Please try again."
+		if errors.Is(err, errIssueTicket) {
+			msg = "Could not issue a service ticket. Please try again."
+		}
 		renderError(w, http.StatusInternalServerError, errorPageData{
 			CSPNonce: middleware.CSPNonceFromContext(r.Context()),
 			Title:    "Login error",
-			Message:  "Could not create a login session. Please try again.",
+			Message:  msg,
 		})
 		return
+	}
+	http.Redirect(w, r, dest, http.StatusFound)
+}
+
+// loginTarget is where the browser goes once signed in, from the login
+// page's service / next / rd / renew parameters (next and rd already checked)
+type loginTarget struct {
+	Service  string
+	Next     string
+	Redirect string
+	Renew    bool
+}
+
+var (
+	errCreateSession = errors.New("cas: create session")
+	errIssueTicket   = errors.New("cas: issue service ticket")
+)
+
+// signIn finishes a sign-in once the user is verified: it creates the
+// session, records the login, and returns where to send the browser.
+// Shared by the password form and passkey sign-in so the two can't drift
+// apart. A requested service must already be resolved by the caller
+func (h *Handler) signIn(
+	w http.ResponseWriter, r *http.Request, userID pgtype.UUID,
+	t loginTarget, acr string, amr []string, auditMeta map[string]any,
+) (string, error) {
+	sess, err := h.sessions.Create(r.Context(), w, r, session.CreateParams{
+		UserID: userID,
+		ACR:    acr,
+		AMR:    amr,
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errCreateSession, err)
 	}
 
 	if h.audit != nil {
 		h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
 			Type:     audit.EventLoginSuccess,
-			Actor:    &user.ID,
-			Metadata: map[string]any{"method": "password", "mfa": false},
+			Actor:    &userID,
+			Metadata: auditMeta,
 		}))
 	}
 
 	// force mfa, if the server requires MFA globally but this user
 	// has no enrolled methods, send them to enrollment
 	if h.mfa != nil {
-		if status, err := h.mfa.StatusForUser(r.Context(), user.ID); err == nil && status.EnrollmentRequired {
-			http.Redirect(w, r, "/mfa/enroll?required=1", http.StatusFound)
-			return
+		if status, err := h.mfa.StatusForUser(r.Context(), userID); err == nil && status.EnrollmentRequired {
+			return "/mfa/enroll?required=1", nil
 		}
 	}
 
 	// issue service ticket and redirect
-	if serviceURL != "" {
-		ticket, err := h.cas.IssueServiceTicket(r.Context(), sess.ID, serviceURL, renew)
+	if t.Service != "" {
+		ticket, err := h.cas.IssueServiceTicket(r.Context(), sess.ID, t.Service, t.Renew)
 		if err != nil {
-			renderError(w, http.StatusInternalServerError, errorPageData{
-				CSPNonce: middleware.CSPNonceFromContext(r.Context()),
-				Title:    "Login error",
-				Message:  "Could not issue a service ticket. Please try again.",
-			})
-			return
+			return "", fmt.Errorf("%w: %w", errIssueTicket, err)
 		}
-		http.Redirect(w, r, appendTicket(serviceURL, ticket), http.StatusFound)
-		return
+		return appendTicket(t.Service, ticket), nil
 	}
 
 	// first-party redirect (example admin SPA)
-	if nextURL != "" {
-		http.Redirect(w, r, nextURL, http.StatusFound)
-		return
+	if t.Next != "" {
+		return t.Next, nil
 	}
-	http.Redirect(w, r, "/", http.StatusFound)
+	// cross-origin redirect for the reverse-proxy companion, checked
+	// against PROXY_ALLOWED_CALLBACK_ORIGINS by safeRedirect
+	if t.Redirect != "" {
+		return t.Redirect, nil
+	}
+	return "/", nil
 }
 
 func safeNext(s string) string {

@@ -274,6 +274,7 @@ func (h *Handler) enrollGET(w http.ResponseWriter, r *http.Request) {
 		if m.LastUsedAt != nil {
 			v.LastUsed = m.LastUsedAt.UTC().Format("Jan 2, 2006")
 		}
+		v.Passwordless = m.Discoverable != nil && *m.Discoverable
 		// skip unconfirmed entries (e.g. abandoned TOTP enrollments)
 		// they shouldn't show up in the management UI
 		if m.ConfirmedAt == nil {
@@ -579,6 +580,8 @@ type methodView struct {
 	Name     string
 	Created  string
 	LastUsed string
+	// Passwordless marks a passkey that can sign in without a password
+	Passwordless bool
 }
 
 type enrollData struct {

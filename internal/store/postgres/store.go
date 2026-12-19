@@ -79,6 +79,10 @@ type UserMFAMethod struct {
 	LastUsedAt  *time.Time `db:"last_used_at"`
 	CreatedAt   time.Time  `db:"created_at"`
 	UpdatedAt   time.Time  `db:"updated_at"`
+
+	// Discoverable is true when the WebAuthn key can sign in without a
+	// password, nil when unknown (keys added before migration 0012)
+	Discoverable *bool
 }
 
 // UserBackupCode is a row from user_backup_codes

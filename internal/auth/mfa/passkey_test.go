@@ -1,0 +1,457 @@
+package mfa
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	wa "github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/lusopoint/lusoiam/internal/auth/mfa/passkeytest"
+	"github.com/lusopoint/lusoiam/internal/crypto"
+	"github.com/lusopoint/lusoiam/internal/store/postgres"
+	"github.com/lusopoint/lusoiam/internal/store/postgrestest"
+)
+
+var sharedStore *postgres.Store
+
+func TestMain(m *testing.M) {
+	store, cleanup, err := postgrestest.Start(context.Background(), "iam_test_mfa")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mfa: skipping integration tests, could not reach postgres (try `make compose-dev-up`): %v\n", err)
+		os.Exit(m.Run())
+	}
+	sharedStore = store
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
+}
+
+const (
+	testRPID   = "iam.example.com"
+	testOrigin = "https://iam.example.com"
+)
+
+var userSeq int64
+
+func newPasskeyService(t *testing.T) *Service {
+	t.Helper()
+	if sharedStore == nil {
+		t.Skip("postgres not reachable (try `make compose-dev-up`)")
+	}
+	s, err := New(Config{
+		Store:           sharedStore,
+		Signer:          crypto.NewCookieSigner("mfa-test-secret-0123456789abcdef"),
+		WebAuthnRPID:    testRPID,
+		WebAuthnOrigins: []string{testOrigin},
+	})
+	if err != nil {
+		t.Fatalf("mfa service: %v", err)
+	}
+	return s
+}
+
+func newTestUser(t *testing.T) *postgres.User {
+	t.Helper()
+	email := fmt.Sprintf("passkey-%d-%d@example.com", time.Now().UnixNano(), atomic.AddInt64(&userSeq, 1))
+	u, err := sharedStore.CreateUser(context.Background(), postgres.CreateUserParams{Email: &email})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	return u
+}
+
+func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// postWithCookies builds the browser's POST, carrying the ceremony cookies
+func postWithCookies(body []byte, cookies []*http.Cookie) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "https://iam.example.com/", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	return r
+}
+
+// register adds key as a passkey of user through the /mfa/enroll ceremony
+func register(t *testing.T, s *Service, user *postgres.User, key *passkeytest.Authenticator, o passkeytest.RegisterOpts) *postgres.UserMFAMethod {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	opts, err := s.BeginWebAuthnRegistration(context.Background(), rec, user, true)
+	if err != nil {
+		t.Fatalf("begin registration: %v", err)
+	}
+	body := key.Register(t, b64(opts.Response.Challenge), o)
+	m, err := s.FinishWebAuthnRegistration(context.Background(),
+		postWithCookies(body, rec.Result().Cookies()), httptest.NewRecorder(), user, "")
+	if err != nil {
+		t.Fatalf("finish registration: %v", err)
+	}
+	return m
+}
+
+// ceremony is one started passkey sign-in: its challenge and cookie
+type ceremony struct {
+	challenge string
+	cookies   []*http.Cookie
+}
+
+func begin(t *testing.T, s *Service) ceremony {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	opts, err := s.BeginPasskeyLogin(rec, true)
+	if err != nil {
+		t.Fatalf("begin passkey login: %v", err)
+	}
+	return ceremony{challenge: b64(opts.Response.Challenge), cookies: rec.Result().Cookies()}
+}
+
+func finish(s *Service, c ceremony, body []byte) (*PasskeyLogin, error) {
+	return s.FinishPasskeyLogin(context.Background(), postWithCookies(body, c.cookies), httptest.NewRecorder())
+}
+
+// a registered passkey signs in on its own and records its use
+func TestPasskeyLogin_SignsIn(t *testing.T) {
+	s := newPasskeyService(t)
+	user := newTestUser(t)
+	key := passkeytest.New(t, testRPID, testOrigin)
+	method := register(t, s, user, key, passkeytest.RegisterOpts{})
+
+	c := begin(t, s)
+	login, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{}))
+	if err != nil {
+		t.Fatalf("FinishPasskeyLogin: %v", err)
+	}
+	if login.User.ID != user.ID || login.Method.ID != method.ID {
+		t.Fatalf("signed in user %v with method %v, want user %v with method %v",
+			login.User.ID, login.Method.ID, user.ID, method.ID)
+	}
+	got, err := sharedStore.GetMFAMethod(context.Background(), method.ID)
+	if err != nil {
+		t.Fatalf("reload method: %v", err)
+	}
+	if got.LastUsedAt == nil {
+		t.Fatal("last_used_at was not set after the sign-in")
+	}
+}
+
+// the options ask for user verification and no particular account
+func TestBeginPasskeyLogin_RequiresUserVerification(t *testing.T) {
+	s := newPasskeyService(t)
+	opts, err := s.BeginPasskeyLogin(httptest.NewRecorder(), true)
+	if err != nil {
+		t.Fatalf("BeginPasskeyLogin: %v", err)
+	}
+	if opts.Response.UserVerification != protocol.VerificationRequired {
+		t.Fatalf("userVerification = %q, want required", opts.Response.UserVerification)
+	}
+	if len(opts.Response.AllowedCredentials) != 0 {
+		t.Fatalf("allowCredentials has %d entries, a usernameless sign-in lists none", len(opts.Response.AllowedCredentials))
+	}
+}
+
+func TestPasskeyLogin_Rejected(t *testing.T) {
+	s := newPasskeyService(t)
+	owner := newTestUser(t)
+	key := passkeytest.New(t, testRPID, testOrigin)
+	register(t, s, owner, key, passkeytest.RegisterOpts{})
+
+	other := newTestUser(t)
+	register(t, s, other, passkeytest.New(t, testRPID, testOrigin), passkeytest.RegisterOpts{})
+	noKeys := newTestUser(t)
+	unregistered := passkeytest.New(t, testRPID, testOrigin)
+
+	cases := []struct {
+		name string
+		body func(challenge string) []byte
+		want error
+	}{
+		{
+			// touched, but no fingerprint, face or PIN: only one factor
+			name: "no user verification",
+			body: func(c string) []byte {
+				return key.Sign(t, c, owner.ID.Bytes[:], passkeytest.SignOpts{NoUserVerification: true})
+			},
+			want: ErrPasskeyInvalid,
+		},
+		{
+			name: "wrong origin",
+			body: func(c string) []byte {
+				return key.Sign(t, c, owner.ID.Bytes[:], passkeytest.SignOpts{Origin: "https://evil.example.com"})
+			},
+			want: ErrPasskeyInvalid,
+		},
+		{
+			name: "key that was never registered",
+			body: func(c string) []byte { return unregistered.Sign(t, c, owner.ID.Bytes[:], passkeytest.SignOpts{}) },
+			want: ErrPasskeyUnknown,
+		},
+		{
+			// the response claims another account, that account doesn't own the key
+			name: "user handle of another user",
+			body: func(c string) []byte { return key.Sign(t, c, other.ID.Bytes[:], passkeytest.SignOpts{}) },
+			want: ErrPasskeyUnknown,
+		},
+		{
+			name: "user handle of a user without passkeys",
+			body: func(c string) []byte { return key.Sign(t, c, noKeys.ID.Bytes[:], passkeytest.SignOpts{}) },
+			want: ErrPasskeyUnknown,
+		},
+		{
+			name: "user handle that is not a user id",
+			body: func(c string) []byte { return key.Sign(t, c, []byte("nope"), passkeytest.SignOpts{}) },
+			want: ErrPasskeyUnknown,
+		},
+		{
+			name: "malformed response",
+			body: func(string) []byte { return []byte(`{"id":"x"}`) },
+			want: ErrPasskeyInvalid,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := begin(t, s)
+			login, err := finish(s, c, tc.body(c.challenge))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("FinishPasskeyLogin error = %v, want %v", err, tc.want)
+			}
+			if login != nil {
+				t.Fatalf("FinishPasskeyLogin returned a login %+v with error %v", login, err)
+			}
+		})
+	}
+}
+
+// a passkey response can't be sent again, also not twice at the same time
+func TestPasskeyLogin_ChallengeIsSingleUse(t *testing.T) {
+	s := newPasskeyService(t)
+	user := newTestUser(t)
+	key := passkeytest.New(t, testRPID, testOrigin)
+	register(t, s, user, key, passkeytest.RegisterOpts{})
+
+	c := begin(t, s)
+	body := key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{})
+
+	const n = 4
+	var (
+		wg   sync.WaitGroup
+		errs = make([]error, n)
+	)
+	for i := range n {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = finish(s, c, body)
+		}(i)
+	}
+	wg.Wait()
+
+	ok := 0
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case !errors.Is(err, ErrPasskeyReplayed):
+			t.Errorf("request %d: error = %v, want ErrPasskeyReplayed", i, err)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d requests signed in with one challenge, want exactly 1", ok)
+	}
+	if _, err := finish(s, c, body); !errors.Is(err, ErrPasskeyReplayed) {
+		t.Fatalf("replay later: error = %v, want ErrPasskeyReplayed", err)
+	}
+}
+
+func TestPasskeyLogin_ChallengeCookie(t *testing.T) {
+	s := newPasskeyService(t)
+	user := newTestUser(t)
+	key := passkeytest.New(t, testRPID, testOrigin)
+	register(t, s, user, key, passkeytest.RegisterOpts{})
+
+	t.Run("missing", func(t *testing.T) {
+		c := begin(t, s)
+		c.cookies = nil
+		if _, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{})); !errors.Is(err, ErrPasskeyChallenge) {
+			t.Fatalf("error = %v, want ErrPasskeyChallenge", err)
+		}
+	})
+
+	t.Run("tampered", func(t *testing.T) {
+		c := begin(t, s)
+		for _, ck := range c.cookies {
+			ck.Value = "x" + ck.Value
+		}
+		if _, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{})); !errors.Is(err, ErrPasskeyChallenge) {
+			t.Fatalf("error = %v, want ErrPasskeyChallenge", err)
+		}
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		// the browser drops the cookie after 5 minutes, the server must not
+		// rely on that: a cookie kept by an attacker carries its expiry
+		challenge := "expired-challenge-0123456789"
+		sd, _ := json.Marshal(wa.SessionData{
+			Challenge:        challenge,
+			RelyingPartyID:   testRPID,
+			UserVerification: protocol.VerificationRequired,
+			Expires:          time.Now().Add(-time.Second),
+		})
+		c := ceremony{challenge: challenge, cookies: []*http.Cookie{{Name: passkeyCookieName, Value: s.signer.Sign(string(sd))}}}
+		if _, err := finish(s, c, key.Sign(t, challenge, user.ID.Bytes[:], passkeytest.SignOpts{})); !errors.Is(err, ErrPasskeyChallenge) {
+			t.Fatalf("error = %v, want ErrPasskeyChallenge", err)
+		}
+	})
+
+	t.Run("challenge of another ceremony", func(t *testing.T) {
+		first, second := begin(t, s), begin(t, s)
+		// signed for the first challenge, sent with the second cookie
+		first.cookies = second.cookies
+		if _, err := finish(s, first, key.Sign(t, first.challenge, user.ID.Bytes[:], passkeytest.SignOpts{})); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("error = %v, want ErrPasskeyInvalid", err)
+		}
+	})
+}
+
+func TestPasskeyLogin_InactiveUsers(t *testing.T) {
+	s := newPasskeyService(t)
+	ctx := context.Background()
+
+	for _, status := range []string{"disabled", "locked"} {
+		t.Run(status, func(t *testing.T) {
+			user := newTestUser(t)
+			key := passkeytest.New(t, testRPID, testOrigin)
+			register(t, s, user, key, passkeytest.RegisterOpts{})
+			if _, err := sharedStore.UpdateUser(ctx, postgres.UpdateUserParams{ID: user.ID, Status: &status}); err != nil {
+				t.Fatalf("set status: %v", err)
+			}
+			c := begin(t, s)
+			login, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{}))
+			if !errors.Is(err, ErrPasskeyUserInactive) {
+				t.Fatalf("error = %v, want ErrPasskeyUserInactive", err)
+			}
+			if login == nil || login.User == nil || login.User.ID != user.ID {
+				t.Fatalf("login = %+v, want the user for the audit log", login)
+			}
+		})
+	}
+
+	t.Run("deleted", func(t *testing.T) {
+		user := newTestUser(t)
+		key := passkeytest.New(t, testRPID, testOrigin)
+		register(t, s, user, key, passkeytest.RegisterOpts{})
+		if err := sharedStore.SoftDeleteUser(ctx, user.ID); err != nil {
+			t.Fatalf("delete user: %v", err)
+		}
+		c := begin(t, s)
+		if _, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{})); !errors.Is(err, ErrPasskeyUnknown) {
+			t.Fatalf("error = %v, want ErrPasskeyUnknown", err)
+		}
+	})
+}
+
+// someone guessing the password must not lock the passkey owner out
+func TestPasskeyLogin_AllowedDuringPasswordLockout(t *testing.T) {
+	s := newPasskeyService(t)
+	ctx := context.Background()
+	user := newTestUser(t)
+	hash, err := crypto.HashPassword("correct horse battery")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	if err := sharedStore.UpsertCredential(ctx, user.ID, hash); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	if err := sharedStore.SetLockout(ctx, user.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("lock out: %v", err)
+	}
+	key := passkeytest.New(t, testRPID, testOrigin)
+	register(t, s, user, key, passkeytest.RegisterOpts{})
+
+	c := begin(t, s)
+	if _, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{})); err != nil {
+		t.Fatalf("FinishPasskeyLogin during a password lockout: %v", err)
+	}
+	cred, err := sharedStore.GetCredential(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load credential: %v", err)
+	}
+	if cred.LockedUntil == nil {
+		t.Fatal("the passkey sign-in lifted the password lockout")
+	}
+}
+
+func TestWebAuthnRegistration_PasskeyOptions(t *testing.T) {
+	s := newPasskeyService(t)
+	user := newTestUser(t)
+	first := passkeytest.New(t, testRPID, testOrigin)
+	register(t, s, user, first, passkeytest.RegisterOpts{})
+
+	opts, err := s.BeginWebAuthnRegistration(context.Background(), httptest.NewRecorder(), user, true)
+	if err != nil {
+		t.Fatalf("BeginWebAuthnRegistration: %v", err)
+	}
+	sel := opts.Response.AuthenticatorSelection
+	if sel.ResidentKey != protocol.ResidentKeyRequirementPreferred {
+		t.Errorf("residentKey = %q, want preferred", sel.ResidentKey)
+	}
+	if sel.RequireResidentKey == nil || *sel.RequireResidentKey {
+		t.Errorf("requireResidentKey = %v, want false so a security key without storage can still be added", sel.RequireResidentKey)
+	}
+	if !opts.Response.Extensions.CredProps {
+		t.Error("the credProps extension is not requested")
+	}
+	excluded := false
+	for _, c := range opts.Response.CredentialExcludeList {
+		if bytes.Equal(c.CredentialID, first.CredentialID) {
+			excluded = true
+		}
+	}
+	if !excluded {
+		t.Error("the key the user already has is not in excludeCredentials")
+	}
+}
+
+func TestWebAuthnRegistration_SavesDiscoverable(t *testing.T) {
+	s := newPasskeyService(t)
+	yes, no := true, false
+	cases := []struct {
+		name string
+		o    passkeytest.RegisterOpts
+		want *bool
+	}{
+		{"stored on the key", passkeytest.RegisterOpts{RK: &yes}, &yes},
+		{"not stored on the key", passkeytest.RegisterOpts{RK: &no}, &no},
+		{"browser didn't say", passkeytest.RegisterOpts{}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := register(t, s, newTestUser(t), passkeytest.New(t, testRPID, testOrigin), tc.o)
+			got, err := sharedStore.GetMFAMethod(context.Background(), m.ID)
+			if err != nil {
+				t.Fatalf("reload method: %v", err)
+			}
+			if (got.Discoverable == nil) != (tc.want == nil) || (got.Discoverable != nil && *got.Discoverable != *tc.want) {
+				t.Fatalf("discoverable = %v, want %v", deref(got.Discoverable), deref(tc.want))
+			}
+		})
+	}
+}
+
+func deref(b *bool) any {
+	if b == nil {
+		return nil
+	}
+	return *b
+}

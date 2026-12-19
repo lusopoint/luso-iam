@@ -5,6 +5,30 @@
 
   {{ if .Error }}
   <div class="error" role="alert">{{ .Error }}</div>
+  {{ end }} {{/* Passkey sign-in, shown by the script below once the browser
+  supports it, so a page without JavaScript keeps only the password form */}}
+  {{ if .PasskeyEnabled }}
+  <div class="webauthn-block" id="passkey-group" hidden>
+    <button id="passkey-btn" class="btn-secondary" type="button">
+      <svg
+        viewBox="0 0 24 24"
+        width="18"
+        height="18"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        aria-hidden="true"
+      >
+        <circle cx="7.5" cy="15.5" r="4.5" />
+        <path d="m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2" />
+      </svg>
+      Sign in with a passkey
+    </button>
+    <div id="wa-status" role="status" aria-live="polite"></div>
+    {{ if not .Providers }}
+    <div class="divider">or use your email and password</div>
+    {{ end }}
+  </div>
   {{ end }} {{/* Upstream SSO buttons */}} {{ if .Providers }}
   <div class="sso-group">
     {{ range .Providers }}
@@ -91,7 +115,7 @@
         name="email"
         required
         autofocus
-        autocomplete="username"
+        autocomplete="{{ if .PasskeyEnabled }}username webauthn{{ else }}username{{ end }}"
         value="{{ .Email }}"
       />
     </div>
@@ -125,4 +149,183 @@
   </p>
   {{ end }}
 </main>
-{{end}}
+{{end}} {{define "scripts"}} {{ if .PasskeyEnabled }}
+<script src="/static/webauthn.js"></script>
+<script nonce="{{.CSPNonce}}">
+  (function () {
+    // CSRF token for the passkey fetches, sent in the X-CSRF-Token header
+    const CSRF = "{{ .CSRFToken }}";
+    const group = document.getElementById("passkey-group");
+    const btn = document.getElementById("passkey-btn");
+    const status = document.getElementById("wa-status");
+    if (!group || !window.PublicKeyCredential || !navigator.credentials) return;
+
+    // the sign-in goes where the password form would: same service / next /
+    // rd / renew as the form's hidden fields
+    const params = new URLSearchParams();
+    for (const name of ["service", "next", "rd", "renew"]) {
+      const field = document.querySelector('form input[name="' + name + '"]');
+      if (field) params.set(name, field.value);
+    }
+    const query = params.toString();
+    const finishURL = "/cas/login/passkey/finish" + (query ? "?" + query : "");
+
+    // the challenge is fetched before the tap, Safari refuses to open the
+    // passkey prompt when a network request sits between the tap and the
+    // prompt. The server keeps a challenge for 5 minutes, renew it before
+    const MAX_AGE = 4 * 60 * 1000;
+    let opts = null;
+    let fetchedAt = 0;
+    let busy = false;
+    let autofill = null; // AbortController of the pending autofill request
+
+    async function loadOptions() {
+      const resp = await fetch("/cas/login/passkey/begin", {
+        method: "POST",
+        headers: { "X-CSRF-Token": CSRF },
+      });
+      if (!resp.ok) throw new Error("Passkey sign-in is not available right now.");
+      const o = await resp.json();
+      // helpers from /static/webauthn.js, shared with the MFA pages
+      o.publicKey.challenge = b64uToBytes(o.publicKey.challenge);
+      (o.publicKey.allowCredentials || []).forEach((c) => (c.id = b64uToBytes(c.id)));
+      opts = o;
+      fetchedAt = Date.now();
+    }
+
+    function fresh() {
+      return opts !== null && Date.now() - fetchedAt < MAX_AGE;
+    }
+
+    function encode(cred) {
+      return {
+        id: cred.id,
+        rawId: bytesToB64u(new Uint8Array(cred.rawId)),
+        type: cred.type,
+        response: {
+          authenticatorData: bytesToB64u(new Uint8Array(cred.response.authenticatorData)),
+          clientDataJSON: bytesToB64u(new Uint8Array(cred.response.clientDataJSON)),
+          signature: bytesToB64u(new Uint8Array(cred.response.signature)),
+          userHandle: cred.response.userHandle
+            ? bytesToB64u(new Uint8Array(cred.response.userHandle))
+            : null,
+        },
+      };
+    }
+
+    async function finish(cred) {
+      busy = true;
+      btn.disabled = true;
+      status.classList.remove("error");
+      status.textContent = "Signing you in…";
+      // a challenge is good for one attempt, the next one needs a new one
+      opts = null;
+      const resp = await fetch(finishURL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": CSRF },
+        body: JSON.stringify(encode(cred)),
+      });
+      if (!resp.ok) {
+        let msg = "Could not sign in with your passkey. Please try again.";
+        try {
+          const problem = await resp.json();
+          if (problem.detail) msg = problem.detail;
+        } catch (_) {}
+        throw new Error(msg);
+      }
+      const data = await resp.json();
+      window.location.assign(data.redirect || "/");
+    }
+
+    // a sign-in attempt failed (the user tapped or picked a passkey), so
+    // show why and get a new challenge for the next attempt
+    function showError(err) {
+      busy = false;
+      btn.disabled = false;
+      status.classList.add("error");
+      status.textContent =
+        err && err.name === "NotAllowedError"
+          ? "Passkey sign-in was cancelled or timed out."
+          : (err && err.message) || "Passkey sign-in failed.";
+      refresh();
+    }
+
+    // passkeys offered in the email field's suggestions (conditional UI)
+    async function startAutofill() {
+      if (!PublicKeyCredential.isConditionalMediationAvailable) return;
+      if (!(await PublicKeyCredential.isConditionalMediationAvailable())) return;
+      try {
+        if (!fresh()) await loadOptions();
+      } catch (_) {
+        return; // the button still works, it fetches its own challenge
+      }
+      const controller = new AbortController();
+      autofill = controller;
+      let cred;
+      try {
+        cred = await navigator.credentials.get({
+          publicKey: opts.publicKey,
+          mediation: "conditional",
+          signal: controller.signal,
+        });
+      } catch (err) {
+        // aborted on purpose (the button took over, the challenge was
+        // renewed) or refused by the browser: no retry, that would loop
+        // without the user doing anything. The button still works
+        if (autofill === controller) autofill = null;
+        if (!controller.signal.aborted) console.debug("passkey autofill unavailable:", err);
+        return;
+      }
+      autofill = null;
+      try {
+        await finish(cred);
+      } catch (err) {
+        showError(err);
+      }
+    }
+
+    function stopAutofill() {
+      if (autofill) {
+        autofill.abort();
+        autofill = null;
+      }
+    }
+
+    btn.addEventListener("click", async () => {
+      // only one passkey request may be pending, the button replaces autofill
+      stopAutofill();
+      busy = true;
+      btn.disabled = true;
+      status.classList.remove("error");
+      status.textContent = "Follow your browser's prompts…";
+      try {
+        if (!fresh()) await loadOptions();
+        const cred = await navigator.credentials.get({ publicKey: opts.publicKey });
+        await finish(cred);
+      } catch (err) {
+        showError(err);
+      }
+    });
+
+    // keep the challenge fresh while the page sits open, so a tap never
+    // waits for the network
+    function refresh() {
+      stopAutofill();
+      opts = null;
+      loadOptions()
+        .catch(() => {})
+        .finally(startAutofill);
+    }
+    // not while the email field has focus: the passkey suggestions may be
+    // open there, renewing would close them under the user's finger. An
+    // expired challenge then fails once and the next attempt gets a new one
+    const email = document.getElementById("email");
+    setInterval(() => {
+      if (!busy && !fresh() && document.activeElement !== email) refresh();
+    }, 30 * 1000);
+
+    group.hidden = false;
+    refresh();
+  })();
+</script>
+{{ end }} {{end}}
