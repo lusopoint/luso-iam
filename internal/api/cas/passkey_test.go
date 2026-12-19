@@ -400,7 +400,7 @@ func TestPasskey_UnavailableWithoutWebAuthn(t *testing.T) {
 func TestLoginPage_OffersPasskey(t *testing.T) {
 	e := newEnv(t, true)
 	body := e.do(httptest.NewRequest(http.MethodGet, "/cas/login", nil)).Body.String()
-	for _, want := range []string{`id="passkey-group"`, `autocomplete="username webauthn"`, "/cas/login/passkey/begin"} {
+	for _, want := range []string{`id="passkey-group"`, `autocomplete="username webauthn"`, `src="/static/passkey-login.js"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("login page is missing %s", want)
 		}
