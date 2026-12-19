@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,15 +18,7 @@ import (
 var sharedStore *postgres.Store
 
 func TestMain(m *testing.M) {
-	store, cleanup, err := postgrestest.Start(context.Background(), "iam_test_oidc")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "oidc: skipping integration tests, could not reach postgres (try `make compose-dev-up`): %v\n", err)
-		os.Exit(0)
-	}
-	sharedStore = store
-	code := m.Run()
-	cleanup()
-	os.Exit(code)
+	postgrestest.Main(m, "iam_test_oidc", func(s *postgres.Store) { sharedStore = s })
 }
 
 // seq guarantees unique fixture identifiers across tests, even ones that

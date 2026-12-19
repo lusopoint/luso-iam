@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,15 +22,7 @@ import (
 var sharedStore *postgres.Store
 
 func TestMain(m *testing.M) {
-	store, cleanup, err := postgrestest.Start(context.Background(), "iam_test_proxy")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "proxy: DB integration tests will skip, could not reach postgres (try `make compose-dev-up`): %v\n", err)
-		os.Exit(m.Run())
-	}
-	sharedStore = store
-	code := m.Run()
-	cleanup()
-	os.Exit(code)
+	postgrestest.Main(m, "iam_test_proxy", func(s *postgres.Store) { sharedStore = s })
 }
 
 func requireDB(t *testing.T) {

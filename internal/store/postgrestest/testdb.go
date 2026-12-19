@@ -34,6 +34,13 @@ import (
 // (any database name in it is ignored see dsnForDB).
 const defaultBase = "postgres://iam:iam@localhost:5432?sslmode=disable"
 
+// ErrUnavailable means no Postgres server could be reached at all. It is the
+// only Start error that tests may legitimately skip on: it's the "developer
+// hasn't run `make compose-dev-up`" case. Every other Start failure (a failed
+// migration or reset against a server that IS reachable) is a real problem
+// and must fail the run, so CI can't go green without running the suite.
+var ErrUnavailable = errors.New("postgrestest: no reachable postgres server")
+
 func baseDSN() string {
 	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
 		return v
@@ -93,19 +100,54 @@ func Start(ctx context.Context, dbName string) (*postgres.Store, func(), error) 
 	return postgres.NewStore(pool), pool.Close, nil
 }
 
+// Main is the TestMain body for an integration-test package. It provisions
+// dbName once, hands the store to set (typically to assign a package-level
+// sharedStore), runs the suite, and cleans up:
+//
+//	func TestMain(m *testing.M) {
+//		postgrestest.Main(m, "iam_test_foo", func(s *postgres.Store) { sharedStore = s })
+//	}
+//
+// If no server is reachable (ErrUnavailable) it runs the suite with no store
+// set, so a developer without `make compose-dev-up` still runs the package's
+// non-DB unit tests while the DB-backed ones skip themselves. If a server is
+// reachable but setup fails (a failed migration or reset) it exits non-zero
+// rather than skipping, so CI cannot report the package green without having
+// actually run the suite.
+func Main(m *testing.M, dbName string, set func(*postgres.Store)) {
+	store, cleanup, err := Start(context.Background(), dbName)
+	if err != nil {
+		if errors.Is(err, ErrUnavailable) {
+			fmt.Fprintf(os.Stderr, "%v; DB-backed tests will skip\n", err)
+			os.Exit(m.Run())
+		}
+		fmt.Fprintf(os.Stderr, "postgrestest: postgres is reachable but test setup failed: %v\n", err)
+		os.Exit(1)
+	}
+	set(store)
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
+}
+
 // New starts (or reuses) the integration test database dbName for a
 // single test, closing its pool automatically via t.Cleanup. See Start
 // for the dbName convention and the required environment.
 //
 // If no Postgres server is reachable, the test is skipped rather than
 // failed running `go test ./...` on a machine without
-// `make compose-dev-up` running still passes, minus these tests.
+// `make compose-dev-up` running still passes, minus these tests. Any other
+// setup failure (migration, reset) fails the test: the server is up, so a
+// broken fixture is a real error, not an excuse to skip.
 func New(t *testing.T, dbName string) *postgres.Store {
 	t.Helper()
 
 	store, cleanup, err := Start(context.Background(), dbName)
 	if err != nil {
-		t.Skipf("postgrestest: %v run `make compose-dev-up` first", err)
+		if errors.Is(err, ErrUnavailable) {
+			t.Skipf("postgrestest: %v run `make compose-dev-up` first", err)
+		}
+		t.Fatalf("postgrestest: %v", err)
 	}
 	t.Cleanup(cleanup)
 	return store
@@ -121,7 +163,8 @@ func ensureDatabaseExists(ctx context.Context, base, dbName string) error {
 
 	conn, err := pgx.Connect(ctx, adminDSN)
 	if err != nil {
-		return fmt.Errorf("connect to admin database (is postgres running? try `make compose-dev-up`): %w", err)
+		// the server itself is unreachable: the one case tests may skip on
+		return fmt.Errorf("%w (is postgres running? try `make compose-dev-up`): %w", ErrUnavailable, err)
 	}
 	defer conn.Close(ctx)
 
