@@ -217,6 +217,14 @@ func (h *Handler) loginPOST(w http.ResponseWriter, r *http.Request) {
 		Renew:    renew,
 	}, "0", []string{"pwd"}, map[string]any{"method": "password", "mfa": false})
 	if err != nil {
+		if errors.Is(err, session.ErrUserInactive) {
+			renderError(w, http.StatusForbidden, errorPageData{
+				CSPNonce: middleware.CSPNonceFromContext(r.Context()),
+				Title:    "Login error",
+				Message:  "Your account has been disabled. Contact your administrator.",
+			})
+			return
+		}
 		slog.Error("cas: password sign-in", "err", err)
 		msg := "Could not create a login session. Please try again."
 		if errors.Is(err, errIssueTicket) {
@@ -260,6 +268,18 @@ func (h *Handler) signIn(
 		AMR:    amr,
 	})
 	if err != nil {
+		// the account was disabled, locked or deleted between the status
+		// check and here; fail closed and record the attempt
+		if errors.Is(err, session.ErrUserInactive) {
+			if h.audit != nil {
+				h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
+					Type:     audit.EventLoginFailure,
+					Actor:    &userID,
+					Metadata: map[string]any{"method": auditMeta["method"], "reason": "user_disabled"},
+				}))
+			}
+			return "", session.ErrUserInactive
+		}
 		return "", fmt.Errorf("%w: %w", errCreateSession, err)
 	}
 

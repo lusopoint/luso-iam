@@ -25,6 +25,12 @@ var ErrInvalidSession = errors.New("session: invalid")
 // an MFA method before the session can access other services.
 var ErrEnrollmentRequired = errors.New("session: enrollment required")
 
+// ErrUserInactive means the account was disabled, locked or deleted before
+// the session could be created (the sign-in paths read status earlier; this
+// is the recheck that closes the race). Callers should fail the sign-in with
+// an account-disabled response rather than a generic error.
+var ErrUserInactive = errors.New("session: user is not active")
+
 type Service struct {
 	store    *postgres.Store
 	signer   *crypto.CookieSigner
@@ -84,7 +90,7 @@ func (s *Service) Create(ctx context.Context, w http.ResponseWriter, r *http.Req
 	ua, ip := r.UserAgent(), clientIP(r)
 	expiresAt := time.Now().Add(s.lifetime)
 
-	sess, err := s.store.CreateSession(ctx, postgres.CreateSessionParams{
+	sess, err := s.store.CreateSessionForActiveUser(ctx, postgres.CreateSessionParams{
 		UserID:    p.UserID,
 		ExpiresAt: expiresAt,
 		IPAddress: ipPtr(ip),
@@ -93,6 +99,11 @@ func (s *Service) Create(ctx context.Context, w http.ResponseWriter, r *http.Req
 		AMR:       p.AMR,
 	})
 	if err != nil {
+		// the account was disabled, locked or deleted in the race window
+		// between the sign-in status read and this insert
+		if errors.Is(err, postgres.ErrUserInactive) || errors.Is(err, postgres.ErrNotFound) {
+			return nil, ErrUserInactive
+		}
 		return nil, err
 	}
 

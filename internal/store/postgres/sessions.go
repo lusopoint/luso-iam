@@ -29,7 +29,10 @@ type CreateSessionParams struct {
 	AMR []string
 }
 
-// CreateSession inserts a fresh session row and returns it
+// CreateSession inserts a fresh session row and returns it. It performs no
+// status check or user lock: sign-in paths must use CreateSessionForActiveUser
+// so a session can't be minted for an account disabled during the race window.
+// This lower-level insert is for tests and fixtures only.
 func (s *Store) CreateSession(ctx context.Context, p CreateSessionParams) (*Session, error) {
 	acr := p.ACR
 	if acr == "" {
@@ -50,6 +53,74 @@ func (s *Store) CreateSession(ctx context.Context, p CreateSessionParams) (*Sess
 	sess, err := pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[Session])
 	if err != nil {
 		return nil, fmt.Errorf("scan session: %w", err)
+	}
+	return &sess, nil
+}
+
+// CreateSessionForActiveUser inserts a session only if the user is still
+// active, serialized against the account-disable path to close a TOCTOU
+// race. Sign-in reads the user's status well before the session is created;
+// between the two an administrator may disable, lock or delete the account,
+// whose revocation transaction only revokes the sessions that exist when it
+// runs. Inserting with no further check would leave the fresh session live.
+//
+// This takes the same user-row lock (FOR UPDATE) the disable/lock/delete
+// paths take via lockUserForRevocation, then rechecks status inside the same
+// transaction before inserting. A concurrent disable therefore either runs
+// first (the recheck sees a non-active user and no session is created) or
+// waits on the lock until this insert commits (its revocation then sees the
+// new session and revokes it). Either way no live session survives a disable.
+func (s *Store) CreateSessionForActiveUser(ctx context.Context, p CreateSessionParams) (*Session, error) {
+	acr := p.ACR
+	if acr == "" {
+		acr = "0"
+	}
+	amr := p.AMR
+	if amr == nil {
+		amr = []string{}
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if err := lockUserForRevocation(ctx, tx, p.UserID); err != nil {
+		return nil, err
+	}
+
+	// recheck under the lock: a deleted user is gone, any non-active
+	// status (disabled, locked) must not receive a session
+	var status string
+	var deletedAt *time.Time
+	if err := tx.QueryRow(ctx,
+		`SELECT status, deleted_at FROM users WHERE id = $1`, p.UserID,
+	).Scan(&status, &deletedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("recheck user status: %w", err)
+	}
+	if deletedAt != nil || status != "active" {
+		return nil, ErrUserInactive
+	}
+
+	q := `INSERT INTO sessions (user_id, expires_at, ip_address, user_agent, acr, amr)
+	      VALUES ($1, $2, $3::inet, $4, $5, $6)
+	      RETURNING ` + sessionColumns
+	rows, err := tx.Query(ctx, q,
+		p.UserID, p.ExpiresAt, p.IPAddress, p.UserAgent, acr, amr)
+	if err != nil {
+		return nil, fmt.Errorf("insert session: %w", err)
+	}
+	sess, err := pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[Session])
+	if err != nil {
+		return nil, fmt.Errorf("scan session: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit tx: %w", err)
 	}
 	return &sess, nil
 }

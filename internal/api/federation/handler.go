@@ -226,6 +226,10 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		AMR:    []string{"fed", providerName},
 	})
 	if err != nil {
+		if errors.Is(err, session.ErrUserInactive) {
+			h.callbackError(w, r, "Your account has been disabled. Contact your administrator.")
+			return
+		}
 		slog.Error("federation: create session", "err", err)
 		h.callbackError(w, r, "Could not create a login session. Please try again.")
 		return

@@ -9,6 +9,7 @@ import (
 	"github.com/lusopoint/lusoiam/internal/audit"
 	authcas "github.com/lusopoint/lusoiam/internal/auth/cas"
 	authmfa "github.com/lusopoint/lusoiam/internal/auth/mfa"
+	"github.com/lusopoint/lusoiam/internal/auth/session"
 )
 
 // passkey sign-in from the login page, without a password. The page calls
@@ -81,6 +82,12 @@ func (h *Handler) passkeyFinish(w http.ResponseWriter, r *http.Request) {
 	dest, err := h.signIn(w, r, login.User.ID, target, "1", passkeyAMR,
 		map[string]any{"method": "passkey", "mfa": true, "amr": passkeyAMR})
 	if err != nil {
+		// disabled, locked or deleted in the race window after the passkey
+		// verified; signIn already audited the failure
+		if errors.Is(err, session.ErrUserInactive) {
+			writeProblem(w, http.StatusUnauthorized, "account_disabled", "Your account has been disabled. Contact your administrator.")
+			return
+		}
 		slog.Error("cas: passkey sign-in", "err", err)
 		writeProblem(w, http.StatusInternalServerError, "passkey_error", "Could not create a login session. Please try again.")
 		return

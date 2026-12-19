@@ -85,6 +85,12 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
 		h.write401(w, r)
 		return
 	}
+	// a session can outlive a disable (for example one created in the
+	// sign-in TOCTOU window); don't forward identity for a non-active user
+	if user.Status != "active" {
+		h.write401(w, r)
+		return
+	}
 
 	writeAuthHeaders(w, user)
 	w.WriteHeader(http.StatusOK)
@@ -112,7 +118,10 @@ func (h *Handler) userFromBearer(ctx context.Context, token string) (*postgres.U
 	if err != nil {
 		return nil, false
 	}
-	if user.DeletedAt != nil {
+	// an access token outlives a disable (nothing revokes access tokens on
+	// disable, and they last up to their TTL); reject a non-active or
+	// deleted user here so forward auth fails closed
+	if user.DeletedAt != nil || user.Status != "active" {
 		return nil, false
 	}
 	return user, true

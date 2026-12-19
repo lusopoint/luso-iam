@@ -186,8 +186,8 @@ func apiGroups() []EndpointGroup {
 				{"GET", "/oauth2/authorize", AccessSession, "Authorization endpoint. Starts the code flow. Requires a user session."},
 				{"POST", "/oauth2/authorize", AccessSession, "Consent submission for the authorization endpoint."},
 				{"POST", "/oauth2/token", AccessClient, "Token endpoint: code exchange, refresh, and client credentials."},
-				{"GET", "/oauth2/userinfo", AccessClient, "UserInfo endpoint (bearer token)."},
-				{"POST", "/oauth2/userinfo", AccessClient, "UserInfo endpoint (bearer token)."},
+				{"GET", "/oauth2/userinfo", AccessClient, "UserInfo endpoint (bearer token). Returns no claims once the user is locked, disabled or deleted, even on a token issued while they were active."},
+				{"POST", "/oauth2/userinfo", AccessClient, "UserInfo endpoint (bearer token). Returns no claims once the user is locked, disabled or deleted, even on a token issued while they were active."},
 				{"POST", "/oauth2/introspect", AccessClient, "Token introspection (RFC 7662)."},
 				{"POST", "/oauth2/revoke", AccessClient, "Token revocation (RFC 7009)."},
 			},
@@ -212,7 +212,7 @@ func apiGroups() []EndpointGroup {
 			Title: "Reverse-proxy companion",
 			Intro: "The forward-auth endpoint for Caddy (primary) and Traefik.",
 			Items: []Endpoint{
-				{"GET", "/proxy/verify", AccessSession, "Returns 200 with X-Auth-User, X-Auth-Email, and X-Auth-Groups on success. Returns 401 with a Location header to login on failure. Accepts a session cookie or a bearer token."},
+				{"GET", "/proxy/verify", AccessSession, "Returns 200 with X-Auth-User, X-Auth-Email, and X-Auth-Groups on success. Returns 401 with a Location header to login on failure. Accepts a session cookie or a bearer token. A locked, disabled or deleted account is rejected even with a still-valid session or token."},
 			},
 		},
 		{

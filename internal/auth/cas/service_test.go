@@ -198,6 +198,68 @@ func TestValidate_TicketIsSingleUse(t *testing.T) {
 	}
 }
 
+func TestValidate_DisabledUserRejected(t *testing.T) {
+	// Defence in depth for the TOCTOU case: a live (non-revoked) session
+	// exists for a user who is no longer active. Every disable path revokes
+	// sessions, so this only arises from the race the store fix closes — we
+	// reproduce it directly by minting a session (via the unchecked
+	// primitive) for an already-disabled user. Validate must still refuse
+	// to release attributes.
+	svc := New(sharedStore)
+	host := uniqueName("app") + ".example.com"
+	newTestCASService(t, "https://"+host+"/*")
+	user := newTestUser(t)
+
+	disabled := "disabled"
+	if _, err := sharedStore.UpdateUser(context.Background(), postgres.UpdateUserParams{ID: user.ID, Status: &disabled}); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+	// unchecked insert stands in for a session that outlived the disable
+	sess, err := sharedStore.CreateSession(context.Background(), postgres.CreateSessionParams{
+		UserID:    user.ID,
+		ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	serviceURL := "https://" + host + "/callback"
+	ticket, err := svc.IssueServiceTicket(context.Background(), sess.ID, serviceURL, false)
+	if err != nil {
+		t.Fatalf("IssueServiceTicket: %v", err)
+	}
+
+	if _, err := svc.Validate(context.Background(), ticket, serviceURL); !errors.Is(err, ErrInvalidTicket) {
+		t.Errorf("disabled user: got %v, want ErrInvalidTicket", err)
+	}
+}
+
+func TestValidate_DeletedUserRejected(t *testing.T) {
+	// A ticket whose user was deleted after issuance must be rejected.
+	// SoftDeleteUser revokes the session in the same transaction, so the
+	// session lookup is what catches it here — the user-not-found branch is
+	// the backstop for a session that somehow outlived the delete.
+	svc := New(sharedStore)
+	host := uniqueName("app") + ".example.com"
+	newTestCASService(t, "https://"+host+"/*")
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+
+	serviceURL := "https://" + host + "/callback"
+	ticket, err := svc.IssueServiceTicket(context.Background(), sess.ID, serviceURL, false)
+	if err != nil {
+		t.Fatalf("IssueServiceTicket: %v", err)
+	}
+
+	if err := sharedStore.SoftDeleteUser(context.Background(), user.ID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+
+	if _, err := svc.Validate(context.Background(), ticket, serviceURL); !errors.Is(err, ErrInvalidTicket) {
+		t.Errorf("deleted user: got %v, want ErrInvalidTicket", err)
+	}
+}
+
 func TestValidate_ServiceURLMismatchRejected(t *testing.T) {
 	// A ticket minted for one service URL must not validate against a
 	// different one, even under the same registered CAS service pattern.

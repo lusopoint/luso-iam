@@ -1006,6 +1006,35 @@ func TestUserInfo_ScopesGateClaims(t *testing.T) {
 	}
 }
 
+func TestUserInfo_DisabledUserRejected(t *testing.T) {
+	// A disable doesn't revoke already-issued access tokens, so UserInfo
+	// is the backstop: a token minted while the account was active must
+	// stop returning claims once the account is no longer active.
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+	code, verifier := issueCode(t, svc, client, user, sess, func(r *AuthRequest) {
+		r.Scopes = []string{"openid"}
+	})
+	tok, err := svc.ExchangeCode(context.Background(), client.ID, secret, code, client.RedirectURIs[0], verifier)
+	if err != nil {
+		t.Fatalf("ExchangeCode: %v", err)
+	}
+	if _, err := svc.UserInfo(context.Background(), tok.AccessToken); err != nil {
+		t.Fatalf("UserInfo while active: %v", err)
+	}
+
+	disabled := "disabled"
+	if _, err := sharedStore.UpdateUser(context.Background(), postgres.UpdateUserParams{ID: user.ID, Status: &disabled}); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+
+	if _, err := svc.UserInfo(context.Background(), tok.AccessToken); !errors.Is(err, ErrInvalidToken) {
+		t.Errorf("disabled user: got %v, want ErrInvalidToken", err)
+	}
+}
+
 func TestUserInfo_ClientCredentialsTokenRejected(t *testing.T) {
 	// A machine-to-machine token has no associated user; UserInfo must
 	// reject it rather than return empty/zero-value user claims.
