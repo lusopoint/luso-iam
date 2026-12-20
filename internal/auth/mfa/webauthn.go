@@ -264,8 +264,12 @@ func (s *Service) FinishWebAuthnLogin(
 			continue
 		}
 		if string(stored.ID) == string(cred.ID) {
-			_ = s.store.UpdateWebAuthnCounter(ctx, methods[i].ID,
-				int64(cred.Authenticator.SignCount))
+			// fail rather than leave the stored counter behind: the next
+			// assertion is checked against it (see buildWebAuthnUser)
+			if err := s.store.UpdateWebAuthnCounter(ctx, methods[i].ID,
+				int64(cred.Authenticator.SignCount)); err != nil {
+				return nil, "", fmt.Errorf("mfa: store webauthn counter: %w", err)
+			}
 			return &methods[i], factor, nil
 		}
 	}

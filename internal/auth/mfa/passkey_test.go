@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -186,6 +187,85 @@ func TestPasskeyLogin_CounterRollbackRejected(t *testing.T) {
 		t.Fatalf("reload method: %v", err)
 	} else if got.Counter != 3 {
 		t.Fatalf("stored counter = %d after a counter-3 sign-in, want 3", got.Counter)
+	}
+}
+
+// failCounterWrites makes every UPDATE of one credential row fail, through a
+// trigger scoped to that row so other tests sharing the database are unaffected
+func failCounterWrites(t *testing.T, methodID [16]byte) {
+	t.Helper()
+	ctx := context.Background()
+	b := methodID
+	id := fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	name := fmt.Sprintf("test_fail_counter_%x", b)
+	for _, q := range []string{
+		`CREATE FUNCTION ` + name + `() RETURNS trigger LANGUAGE plpgsql AS $$
+		 BEGIN RAISE EXCEPTION 'counter write blocked by test'; END $$`,
+		`CREATE TRIGGER ` + name + ` BEFORE UPDATE ON user_mfa_methods
+		 FOR EACH ROW WHEN (OLD.id = '` + id + `') EXECUTE FUNCTION ` + name + `()`,
+	} {
+		if _, err := sharedStore.Pool().Exec(ctx, q); err != nil {
+			t.Fatalf("install failing trigger: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = sharedStore.Pool().Exec(ctx, `DROP TRIGGER IF EXISTS `+name+` ON user_mfa_methods`)
+		_, _ = sharedStore.Pool().Exec(ctx, `DROP FUNCTION IF EXISTS `+name+`()`)
+	})
+}
+
+// A sign-in whose signature counter could not be stored must fail: the
+// stored counter is what the next assertion is checked against, so a
+// silent write failure would let a later rolled-back counter through.
+// Covers the passwordless sign-in and the second-factor WebAuthn step.
+func TestWebAuthnLogin_CounterWriteFailureFailsSignIn(t *testing.T) {
+	s := newPasskeyService(t)
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		signIn func(t *testing.T, user *postgres.User, key *passkeytest.Authenticator) error
+	}{
+		{"passkey sign-in", func(t *testing.T, user *postgres.User, key *passkeytest.Authenticator) error {
+			c := begin(t, s)
+			login, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{Counter: 2}))
+			if err == nil && login == nil {
+				t.Fatal("FinishPasskeyLogin returned neither a login nor an error")
+			}
+			return err
+		}},
+		{"second factor", func(t *testing.T, user *postgres.User, key *passkeytest.Authenticator) error {
+			rec := httptest.NewRecorder()
+			opts, err := s.BeginWebAuthnLogin(ctx, rec, user, true)
+			if err != nil {
+				t.Fatalf("BeginWebAuthnLogin: %v", err)
+			}
+			body := key.Sign(t, b64(opts.Response.Challenge), user.ID.Bytes[:], passkeytest.SignOpts{Counter: 2})
+			_, _, err = s.FinishWebAuthnLogin(ctx, postWithCookies(body, rec.Result().Cookies()), httptest.NewRecorder(), user)
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			user := newTestUser(t)
+			key := passkeytest.New(t, testRPID, testOrigin)
+			method := register(t, s, user, key, passkeytest.RegisterOpts{})
+			failCounterWrites(t, method.ID.Bytes)
+
+			err := tc.signIn(t, user, key)
+			if err == nil {
+				t.Fatal("sign-in succeeded although its counter could not be stored")
+			}
+			if !strings.Contains(err.Error(), "counter write blocked by test") {
+				t.Fatalf("error = %v, want the failed counter write", err)
+			}
+			got, err := sharedStore.GetMFAMethod(ctx, method.ID)
+			if err != nil {
+				t.Fatalf("reload method: %v", err)
+			}
+			if got.Counter != 0 {
+				t.Fatalf("stored counter = %d, want it unchanged at 0", got.Counter)
+			}
+		})
 	}
 }
 
