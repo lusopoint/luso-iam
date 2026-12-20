@@ -132,6 +132,11 @@ func TestServerUnavailable(t *testing.T) {
 	dial := func(errno syscall.Errno) error {
 		return fmt.Errorf("dial error: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errno})
 	}
+	socketAbsent := fmt.Errorf("dial error: %w", &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT})
+	tlsRefused := errors.New("tls error: server refused TLS connection")
+	multiHost := func(attempts ...error) error {
+		return fmt.Errorf("failed to connect: %w", errors.Join(attempts...))
+	}
 	cases := []struct {
 		name string
 		err  error
@@ -147,6 +152,11 @@ func TestServerUnavailable(t *testing.T) {
 		{"unix socket absent", fmt.Errorf("dial error: %w", &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}), true},
 		{"other missing file", fmt.Errorf("tls config: %w", &fs.PathError{Op: "open", Path: "/certs/ca.pem", Err: syscall.ENOENT}), false},
 		{"tcp dial with enoent", fmt.Errorf("dial error: %w", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ENOENT}), false},
+		// a multi-host URL: pgx joins one failure per host under one error
+		{"two hosts: refused, then socket absent", multiHost(dial(syscall.ECONNREFUSED), socketAbsent), true},
+		{"two hosts: socket absent, then refused", multiHost(socketAbsent, dial(syscall.ECONNREFUSED)), true},
+		{"two hosts: tls refused, then socket absent", multiHost(tlsRefused, socketAbsent), false},
+		{"two hosts: socket absent, then tls refused", multiHost(socketAbsent, tlsRefused), false},
 		{"wrong password", &pgconn.PgError{Code: "28P01"}, false},
 		{"no pg_hba entry", &pgconn.PgError{Code: "28000"}, false},
 		{"tls refused", errors.New("tls error: server refused TLS connection"), false},

@@ -198,13 +198,42 @@ func ensureDatabaseExists(ctx context.Context, base, dbName string) error {
 // server is stopped), or Postgres saying it is starting up (57P03).
 // Anything else is a setup error that must fail the run, for example a
 // refused login, TLS refused or rejected, or a host name that doesn't resolve.
+// A multi-host URL (host=a,b) fails once per host: it counts as unavailable
+// only when every attempt does, each judged on its own error.
 func serverUnavailable(err error) bool {
+	attempts := connectAttempts(err)
+	for _, a := range attempts {
+		if !attemptUnavailable(a) {
+			return false
+		}
+	}
+	return len(attempts) > 0
+}
+
+// connectAttempts splits a connect error into one error per attempted host:
+// pgx joins the per-host failures (errors.Join) under its ConnectError
+func connectAttempts(err error) []error {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			var out []error
+			for _, c := range joined.Unwrap() {
+				out = append(out, connectAttempts(c)...)
+			}
+			return out
+		}
+	}
+	return []error{err}
+}
+
+// attemptUnavailable classifies the error of a single connection attempt
+func attemptUnavailable(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return pgErr.Code == "57P03" // cannot_connect_now: starting up
 	}
 	if errors.Is(err, syscall.ENOENT) {
-		// only a Unix-socket dial: a missing certificate or other file is a configuration error, not a stopped server
+		// only a Unix-socket dial: a missing certificate or other file is a
+		// configuration error, not a stopped server
 		var op *net.OpError
 		return errors.As(err, &op) && op.Op == "dial" && op.Net == "unix"
 	}
