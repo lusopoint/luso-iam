@@ -193,10 +193,14 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, r *http.Request, w htt
 			continue
 		}
 		if bytes.Equal(stored.ID, cred.ID) {
-			// the stored counter is what the next sign-in is checked against,
-			// so a sign-in whose counter could not be stored must not succeed:
-			// it would leave rollback detection comparing against an old value
-			if err := s.store.UpdateWebAuthnCounter(ctx, methods[i].ID, int64(cred.Authenticator.SignCount)); err != nil {
+			// verification compared against the counter read before it; a
+			// concurrent sign-in may have advanced it since. The write only
+			// succeeds if the counter still moves forward, checked atomically,
+			// and a sign-in whose counter can't be stored must not succeed
+			if err := s.store.AdvanceWebAuthnCounter(ctx, methods[i].ID, int64(cred.Authenticator.SignCount)); err != nil {
+				if errors.Is(err, postgres.ErrWebAuthnCounterStale) {
+					return nil, fmt.Errorf("%w: signature counter did not advance", ErrPasskeyInvalid)
+				}
 				return nil, fmt.Errorf("mfa: store passkey counter: %w", err)
 			}
 			// the last login is recorded like a password sign-in, but the
