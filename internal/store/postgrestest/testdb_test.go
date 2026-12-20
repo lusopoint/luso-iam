@@ -58,7 +58,11 @@ func TestStart_ClassifiesConnectErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse base url: %v", err)
 		}
+		// a password= query parameter would override the user-info one
 		u.User = url.UserPassword(u.User.Username(), "definitely-not-the-password")
+		q := u.Query()
+		q.Del("password")
+		u.RawQuery = q.Encode()
 		t.Setenv("TEST_DATABASE_URL", u.String())
 		_, _, err = Start(ctx, "iam_test_postgrestest_classify")
 		if err == nil || errors.Is(err, ErrUnavailable) {
