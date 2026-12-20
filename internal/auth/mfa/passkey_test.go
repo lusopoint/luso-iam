@@ -190,6 +190,79 @@ func TestPasskeyLogin_CounterRollbackRejected(t *testing.T) {
 	}
 }
 
+// Two sign-ins racing: one verified against the counter read before the
+// other advanced it must not succeed. The test holds the credential row with
+// an uncommitted counter of 5 (the faster ceremony's write), lets a counter-4
+// sign-in verify against the committed 0 and block on its own write, then
+// commits. The blocked write re-checks against 5 and must be rejected.
+func TestPasskeyLogin_ConcurrentLowerCounterRejected(t *testing.T) {
+	s := newPasskeyService(t)
+	ctx := context.Background()
+	user := newTestUser(t)
+	key := passkeytest.New(t, testRPID, testOrigin)
+	method := register(t, s, user, key, passkeytest.RegisterOpts{})
+
+	tx, err := sharedStore.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE user_mfa_methods SET counter = 5 WHERE id = $1`, method.ID); err != nil {
+		t.Fatalf("hold the row: %v", err)
+	}
+
+	c := begin(t, s)
+	body := key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{Counter: 4})
+	done := make(chan error, 1)
+	go func() {
+		_, err := finish(s, c, body)
+		done <- err
+	}()
+
+	// wait until the sign-in has verified (against 0) and waits on the row
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := sharedStore.Pool().QueryRow(ctx,
+			`SELECT count(*) FROM pg_stat_activity
+			 WHERE datname = current_database() AND wait_event_type = 'Lock'
+			   AND query LIKE 'UPDATE user_mfa_methods SET counter%'`).Scan(&n); err != nil {
+			t.Fatalf("pg_stat_activity: %v", err)
+		}
+		if n > 0 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("sign-in finished before reaching the counter write: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sign-in never waited on the counter write")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit the faster sign-in: %v", err)
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("lower-counter sign-in: error = %v, want ErrPasskeyInvalid", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sign-in did not finish after the row was released")
+	}
+	got, err := sharedStore.GetMFAMethod(ctx, method.ID)
+	if err != nil {
+		t.Fatalf("reload method: %v", err)
+	}
+	if got.Counter != 5 {
+		t.Fatalf("stored counter = %d, want 5", got.Counter)
+	}
+}
+
 // failCounterWrites makes every UPDATE of one credential row fail, through a
 // trigger scoped to that row so other tests sharing the database are unaffected
 func failCounterWrites(t *testing.T, methodID [16]byte) {

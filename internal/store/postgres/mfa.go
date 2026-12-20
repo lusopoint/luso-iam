@@ -140,6 +140,30 @@ func (s *Store) UpdateWebAuthnCounter(ctx context.Context, id pgtype.UUID, count
 	return nil
 }
 
+// ErrWebAuthnCounterStale means AdvanceWebAuthnCounter changed nothing: the
+// stored counter is already at or past the asserted one (a rolled-back or
+// replayed counter, possibly from a concurrent sign-in that wrote first), or
+// the credential was removed meanwhile. Either way the sign-in must fail.
+var ErrWebAuthnCounterStale = errors.New("store: webauthn counter did not advance")
+
+// AdvanceWebAuthnCounter stores counter and records the use only if it moves
+// the stored counter forward, comparing and writing in one statement, so two
+// concurrent sign-ins can't both pass against the same earlier value. An
+// authenticator that never counts (0 stored, 0 asserted) is always accepted.
+// Returns ErrWebAuthnCounterStale when the row was not updated.
+func (s *Store) AdvanceWebAuthnCounter(ctx context.Context, id pgtype.UUID, counter int64) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE user_mfa_methods SET counter = $2, last_used_at = now()
+		 WHERE id = $1 AND (counter < $2 OR (counter = 0 AND $2 = 0))`, id, counter)
+	if err != nil {
+		return fmt.Errorf("advance webauthn counter: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrWebAuthnCounterStale
+	}
+	return nil
+}
+
 // ConsumeWebAuthnChallenge records a passkey sign-in challenge as used and
 // reports whether this call was the first to use it, so each challenge
 // signs in at most once even when the same response is sent twice at once
