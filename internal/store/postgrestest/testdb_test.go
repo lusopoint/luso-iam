@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"net"
 	"net/url"
+	"os"
+	"runtime"
 	"syscall"
 	"testing"
 
@@ -45,7 +47,18 @@ func TestStart_ClassifiesConnectErrors(t *testing.T) {
 	})
 
 	t.Run("missing unix socket skips", func(t *testing.T) {
-		t.Setenv("TEST_DATABASE_URL", "postgres://iam:iam@localhost?host="+url.QueryEscape(t.TempDir()+"/no-server")+"&sslmode=disable&connect_timeout=2")
+		if runtime.GOOS == "windows" {
+			t.Skip("no Unix-socket Postgres on Windows")
+		}
+		// a short directory under /tmp, not t.TempDir(): macOS caps socket
+		// paths at 104 bytes and its $TMPDIR is long, so the dial would fail
+		// with EINVAL before it could report the missing socket (ENOENT)
+		sockDir, err := os.MkdirTemp("/tmp", "pgsock")
+		if err != nil {
+			t.Fatalf("mkdir socket dir: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+		t.Setenv("TEST_DATABASE_URL", "postgres://iam:iam@localhost?host="+url.QueryEscape(sockDir+"/no-server")+"&sslmode=disable&connect_timeout=2")
 		if _, _, err := Start(ctx, "iam_test_postgrestest_classify"); !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("error = %v, want ErrUnavailable", err)
 		}
