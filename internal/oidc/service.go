@@ -276,15 +276,17 @@ func (s *Service) RefreshTokens(
 	// build a minimal synthetic auth code so issueTokensWithRotation can
 	// read scopes, AMR, ACR, and AuthTime, The SessionID field is not read
 	// from this struct, the real session id is passed separately as rt.SessionID
+	// ACR, AMR and AuthTime repeat the original sign-in (OIDC Core 12.2), so a
+	// refreshed ID token never claims a password the user didn't type
 	synth := &postgres.OIDCAuthCode{
 		ClientID: clientID,
 		UserID:   rt.UserID,
 		// SessionID intentionally zero, unused
 		// real value passed separately below
 		Scopes:   grantedScopes,
-		ACR:      "0",
-		AMR:      []string{"pwd"},
-		AuthTime: rt.CreatedAt,
+		ACR:      rt.ACR,
+		AMR:      rt.AMR,
+		AuthTime: rt.AuthTime,
 	}
 
 	resp, err := s.issueTokensWithRotation(ctx, client, user, rt.SessionID, synth, &rt.ID)
@@ -488,6 +490,9 @@ func (s *Service) issueTokensWithRotation(
 			SessionID:  sessionID,
 			Scopes:     code.Scopes,
 			PreviousID: previousRTID,
+			ACR:        code.ACR,
+			AMR:        code.AMR,
+			AuthTime:   code.AuthTime,
 			ExpiresAt:  now.Add(client.RefreshTokenTTL),
 		}
 	}

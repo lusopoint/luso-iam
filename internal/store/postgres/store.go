@@ -194,7 +194,10 @@ type OIDCRefreshToken struct {
 	UserID     pgtype.UUID  `db:"user_id"`
 	SessionID  *pgtype.UUID `db:"session_id"`
 	Scopes     []string
-	PreviousID *string    `db:"previous_id"`
+	PreviousID *string `db:"previous_id"`
+	ACR        string
+	AMR        []string
+	AuthTime   time.Time  `db:"auth_time"`
 	ExpiresAt  time.Time  `db:"expires_at"`
 	RotatedAt  *time.Time `db:"rotated_at"`
 	RevokedAt  *time.Time `db:"revoked_at"`
