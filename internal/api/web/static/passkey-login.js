@@ -32,20 +32,37 @@ const passkeyLogin = () => {
   let fetchedAt = 0
   let busy = false
   let autofill = null // AbortController of the pending autofill request
+  let preparing = null // the one in-flight loadOptions promise, or null
 
   const fresh = () => opts !== null && Date.now() - fetchedAt < MAX_AGE
 
-  const loadOptions = async () => {
-    const resp = await fetch('/cas/login/passkey/begin', {
-      method: 'POST',
-      headers: { 'X-CSRF-Token': csrf },
-    })
-    if (!resp.ok) throw new Error('Passkey sign-in is not available right now.')
-    const o = await resp.json()
-    o.publicKey.challenge = b64uToBytes(o.publicKey.challenge)
-    for (const c of o.publicKey.allowCredentials ?? []) c.id = b64uToBytes(c.id)
-    opts = o
-    fetchedAt = Date.now()
+  // one challenge fetch at a time: the initial refresh, a button click and
+  // autofill all share the same in-flight request, so the server issues one
+  // challenge and sets one cookie. Two concurrent /begin calls could let a
+  // late response overwrite the cookie under an assertion already started
+  // with an earlier challenge, and finish would then reject a valid assertion
+  const loadOptions = () => {
+    if (!preparing) {
+      preparing = (async () => {
+        try {
+          const resp = await fetch('/cas/login/passkey/begin', {
+            method: 'POST',
+            headers: { 'X-CSRF-Token': csrf },
+          })
+          if (!resp.ok)
+            throw new Error('Passkey sign-in is not available right now.')
+          const o = await resp.json()
+          o.publicKey.challenge = b64uToBytes(o.publicKey.challenge)
+          for (const c of o.publicKey.allowCredentials ?? [])
+            c.id = b64uToBytes(c.id)
+          opts = o
+          fetchedAt = Date.now()
+        } finally {
+          preparing = null
+        }
+      })()
+    }
+    return preparing
   }
 
   const bytes = buf => bytesToB64u(new Uint8Array(buf))
@@ -80,7 +97,7 @@ const passkeyLogin = () => {
       const problem = await resp.json().catch(() => ({}))
       throw new Error(
         problem.detail ||
-          'Could not sign in with your passkey. Please try again.',
+        'Could not sign in with your passkey. Please try again.',
       )
     }
     const data = await resp.json()
@@ -94,6 +111,8 @@ const passkeyLogin = () => {
 
   // passkeys offered in the email field's suggestions (conditional UI)
   const startAutofill = async () => {
+    // never run background autofill during an active assertion
+    if (busy || autofill) return
     if (!(await PublicKeyCredential.isConditionalMediationAvailable?.())) return
     try {
       if (!fresh()) await loadOptions()
@@ -126,12 +145,18 @@ const passkeyLogin = () => {
     }
   }
 
+  // enable the button only once a challenge is ready
+  const afterPrepare = () => {
+    if (!busy) btn.disabled = false
+    startAutofill()
+  }
+
   const refresh = () => {
     stopAutofill()
     opts = null
     loadOptions()
-      .catch(() => {})
-      .finally(startAutofill)
+      .catch(() => { })
+      .finally(afterPrepare)
   }
 
   // a sign-in attempt failed (the user tapped or picked a passkey), so
@@ -175,6 +200,7 @@ const passkeyLogin = () => {
   }, 30 * 1000)
 
   group.hidden = false
+  btn.disabled = true // enabled by afterPrepare once the first challenge loads
   refresh()
 }
 
