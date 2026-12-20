@@ -193,8 +193,11 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, r *http.Request, w htt
 			continue
 		}
 		if bytes.Equal(stored.ID, cred.ID) {
+			// the stored counter is what the next sign-in is checked against,
+			// so a sign-in whose counter could not be stored must not succeed:
+			// it would leave rollback detection comparing against an old value
 			if err := s.store.UpdateWebAuthnCounter(ctx, methods[i].ID, int64(cred.Authenticator.SignCount)); err != nil {
-				slog.Warn("mfa: update passkey counter", "err", err)
+				return nil, fmt.Errorf("mfa: store passkey counter: %w", err)
 			}
 			// the last login is recorded like a password sign-in, but the
 			// failed password counter is left alone: it guards the password,
