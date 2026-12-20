@@ -172,8 +172,18 @@ func ensureDatabaseExists(ctx context.Context, base, dbName string) error {
 		return err
 	}
 
-	conn, err := pgx.Connect(ctx, adminDSN)
+	// a malformed TEST_DATABASE_URL is a setup error, never a reason to skip
+	cfg, err := pgx.ParseConfig(adminDSN)
 	if err != nil {
+		return fmt.Errorf("parse test database url: %w", err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		if !serverUnavailable(err) {
+			// the server answered and refused (bad password, unknown role):
+			// a real misconfiguration that must fail the run, not skip it
+			return fmt.Errorf("connect to test postgres: %w", err)
+		}
 		// the server itself is unreachable: the one case tests may skip on
 		return fmt.Errorf("%w (is postgres running? try `make compose-dev-up`): %w", ErrUnavailable, err)
 	}
@@ -188,6 +198,18 @@ func ensureDatabaseExists(ctx context.Context, base, dbName string) error {
 		return fmt.Errorf("create database %q: %w", dbName, err)
 	}
 	return nil
+}
+
+// serverUnavailable reports whether a connect error means no usable server
+// answered: refused, timed out, unresolvable host. A server that answered
+// with an error (authentication, unknown role or database) is reachable and
+// misconfigured, except while it is still starting up (57P03).
+func serverUnavailable(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "57P03" // cannot_connect_now: starting up
+	}
+	return true
 }
 
 // truncateAll wipes every application table so each test run starts from

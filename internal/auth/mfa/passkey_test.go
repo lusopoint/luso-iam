@@ -263,30 +263,6 @@ func TestPasskeyLogin_ConcurrentLowerCounterRejected(t *testing.T) {
 	}
 }
 
-// failCounterWrites makes every UPDATE of one credential row fail, through a
-// trigger scoped to that row so other tests sharing the database are unaffected
-func failCounterWrites(t *testing.T, methodID [16]byte) {
-	t.Helper()
-	ctx := context.Background()
-	b := methodID
-	id := fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-	name := fmt.Sprintf("test_fail_counter_%x", b)
-	for _, q := range []string{
-		`CREATE FUNCTION ` + name + `() RETURNS trigger LANGUAGE plpgsql AS $$
-		 BEGIN RAISE EXCEPTION 'counter write blocked by test'; END $$`,
-		`CREATE TRIGGER ` + name + ` BEFORE UPDATE ON user_mfa_methods
-		 FOR EACH ROW WHEN (OLD.id = '` + id + `') EXECUTE FUNCTION ` + name + `()`,
-	} {
-		if _, err := sharedStore.Pool().Exec(ctx, q); err != nil {
-			t.Fatalf("install failing trigger: %v", err)
-		}
-	}
-	t.Cleanup(func() {
-		_, _ = sharedStore.Pool().Exec(ctx, `DROP TRIGGER IF EXISTS `+name+` ON user_mfa_methods`)
-		_, _ = sharedStore.Pool().Exec(ctx, `DROP FUNCTION IF EXISTS `+name+`()`)
-	})
-}
-
 // A sign-in whose signature counter could not be stored must fail: the
 // stored counter is what the next assertion is checked against, so a
 // silent write failure would let a later rolled-back counter through.
@@ -322,13 +298,13 @@ func TestWebAuthnLogin_CounterWriteFailureFailsSignIn(t *testing.T) {
 			user := newTestUser(t)
 			key := passkeytest.New(t, testRPID, testOrigin)
 			method := register(t, s, user, key, passkeytest.RegisterOpts{})
-			failCounterWrites(t, method.ID.Bytes)
+			postgrestest.FailUpdates(t, sharedStore, "user_mfa_methods", user.ID)
 
 			err := tc.signIn(t, user, key)
 			if err == nil {
 				t.Fatal("sign-in succeeded although its counter could not be stored")
 			}
-			if !strings.Contains(err.Error(), "counter write blocked by test") {
+			if !strings.Contains(err.Error(), "postgrestest: injected update failure") {
 				t.Fatalf("error = %v, want the failed counter write", err)
 			}
 			got, err := sharedStore.GetMFAMethod(ctx, method.ID)
