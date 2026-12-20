@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -193,13 +194,19 @@ func ensureDatabaseExists(ctx context.Context, base, dbName string) error {
 // serverUnavailable reports whether a connect error means no server is there
 // to talk to yet, the one case tests may skip on: connection refused or
 // unreachable, timed out, the port open but closed before Postgres answered
-// (a container still starting), or Postgres saying it is starting up (57P03).
+// (a container still starting), a Unix socket whose file is absent (the
+// server is stopped), or Postgres saying it is starting up (57P03).
 // Anything else is a setup error that must fail the run, for example a
 // refused login, TLS refused or rejected, or a host name that doesn't resolve.
 func serverUnavailable(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return pgErr.Code == "57P03" // cannot_connect_now: starting up
+	}
+	if errors.Is(err, syscall.ENOENT) {
+		// only a Unix-socket dial: a missing certificate or other file is a configuration error, not a stopped server
+		var op *net.OpError
+		return errors.As(err, &op) && op.Op == "dial" && op.Net == "unix"
 	}
 	return errors.Is(err, syscall.ECONNREFUSED) ||
 		errors.Is(err, syscall.EHOSTUNREACH) ||

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"syscall"
@@ -38,6 +39,13 @@ func TestStart_ClassifiesConnectErrors(t *testing.T) {
 
 	t.Run("unreachable server skips", func(t *testing.T) {
 		t.Setenv("TEST_DATABASE_URL", "postgres://iam:iam@127.0.0.1:1?sslmode=disable&connect_timeout=2")
+		if _, _, err := Start(ctx, "iam_test_postgrestest_classify"); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("error = %v, want ErrUnavailable", err)
+		}
+	})
+
+	t.Run("missing unix socket skips", func(t *testing.T) {
+		t.Setenv("TEST_DATABASE_URL", "postgres://iam:iam@localhost?host="+url.QueryEscape(t.TempDir()+"/no-server")+"&sslmode=disable&connect_timeout=2")
 		if _, _, err := Start(ctx, "iam_test_postgrestest_classify"); !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("error = %v, want ErrUnavailable", err)
 		}
@@ -119,6 +127,9 @@ func TestServerUnavailable(t *testing.T) {
 		{"closed before answering", fmt.Errorf("receive message: %w", io.ErrUnexpectedEOF), true},
 		{"timed out", fmt.Errorf("dial error: timeout: %w", context.DeadlineExceeded), true},
 		{"server starting up", &pgconn.PgError{Code: "57P03"}, true},
+		{"unix socket absent", fmt.Errorf("dial error: %w", &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}), true},
+		{"other missing file", fmt.Errorf("tls config: %w", &fs.PathError{Op: "open", Path: "/certs/ca.pem", Err: syscall.ENOENT}), false},
+		{"tcp dial with enoent", fmt.Errorf("dial error: %w", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ENOENT}), false},
 		{"wrong password", &pgconn.PgError{Code: "28P01"}, false},
 		{"no pg_hba entry", &pgconn.PgError{Code: "28000"}, false},
 		{"tls refused", errors.New("tls error: server refused TLS connection"), false},
