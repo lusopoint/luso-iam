@@ -71,9 +71,10 @@
   {{ if and .WebAuthnEnabled .WebAuthnMethods }}
   <p class="empty">
     Passkeys marked "signs in without a password" also work on the sign-in
-    page on their own. Keys added earlier show no mark: passkeys on a phone or
-    computer usually work anyway, a security key has to be removed and added
-    again.
+    page on their own. A key added earlier shows no mark: a passkey on a phone
+    or computer usually gains it if you remove and add it again. A security key
+    that can't store a passkey never signs in on its own — it stays a second
+    factor, which is fine, so there's no need to re-add it.
   </p>
   {{ end }}
 
