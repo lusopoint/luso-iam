@@ -30,6 +30,7 @@ func uniqueName(prefix string) string {
 
 func newLocalUser(t *testing.T, email string) *postgres.User {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	u, err := sharedStore.CreateUser(context.Background(), postgres.CreateUserParams{Email: &email})
 	if err != nil {
 		t.Fatalf("create local user: %v", err)
@@ -41,6 +42,7 @@ func newLocalUser(t *testing.T, email string) *postgres.User {
 // safe use of auto-link: a provider that attests it verified the email
 // should link into the matching local account.
 func TestLinkOrCreate_VerifiedEmailAutoLinksToExistingAccount(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	email := uniqueName("victim") + "@example.com"
 	local := newLocalUser(t, email)
@@ -78,6 +80,7 @@ func TestLinkOrCreate_VerifiedEmailAutoLinksToExistingAccount(t *testing.T) {
 // anyone who can get a permissive/misconfigured provider to assert a
 // victim's address takes over the victim's account.
 func TestLinkOrCreate_UnverifiedEmailDoesNotAutoLink(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	email := uniqueName("victim") + "@example.com"
 	victim := newLocalUser(t, email)
@@ -116,6 +119,7 @@ func TestLinkOrCreate_UnverifiedEmailDoesNotAutoLink(t *testing.T) {
 // logins go through GetUserByProviderSub and never re-run the email-match
 // logic, so EmailVerified is irrelevant here.
 func TestLinkOrCreate_KnownIdentityLogsInRegardlessOfVerification(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	email := uniqueName("user") + "@example.com"
 
@@ -151,6 +155,7 @@ func TestLinkOrCreate_KnownIdentityLogsInRegardlessOfVerification(t *testing.T) 
 // it doesn't collide with anyone else's — there's nothing to protect
 // against when no existing account owns that address yet.
 func TestLinkOrCreate_UnverifiedEmailNoCollisionIsKept(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	email := uniqueName("newperson") + "@example.com"
 
@@ -178,6 +183,7 @@ func TestLinkOrCreate_UnverifiedEmailNoCollisionIsKept(t *testing.T) {
 // behave like the unverified case: create a new user, no email-based
 // linking attempted.
 func TestLinkOrCreate_NoEmailCreatesNewUser(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	identity := &federation.Identity{
 		Sub:  uniqueName("sub"),

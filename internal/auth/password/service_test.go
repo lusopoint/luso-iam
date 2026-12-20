@@ -31,6 +31,7 @@ const (
 // newTestUser creates an active user with oldPassword as its password
 func newTestUser(t *testing.T) *postgres.User {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	ctx := context.Background()
 	n := atomic.AddInt64(&seq, 1)
 	email := fmt.Sprintf("user-%d-%d@example.com", time.Now().UnixNano(), n)
@@ -50,6 +51,7 @@ func newTestUser(t *testing.T) *postgres.User {
 
 func passwordMatches(t *testing.T, u *postgres.User, pw string) bool {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	cred, err := sharedStore.GetCredential(context.Background(), u.ID)
 	if err != nil {
 		t.Fatalf("get credential: %v", err)
@@ -62,6 +64,7 @@ func passwordMatches(t *testing.T, u *postgres.User, pw string) bool {
 }
 
 func TestChangePassword_Success(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	u := newTestUser(t)
 
@@ -77,6 +80,7 @@ func TestChangePassword_Success(t *testing.T) {
 }
 
 func TestChangePassword_WrongCurrentCountsAsFailure(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	u := newTestUser(t)
 
@@ -98,6 +102,7 @@ func TestChangePassword_WrongCurrentCountsAsFailure(t *testing.T) {
 
 // a stolen session must not be usable to brute-force the current password
 func TestChangePassword_LocksAfterRepeatedFailures(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	u := newTestUser(t)
 	ctx := context.Background()
@@ -119,6 +124,7 @@ func TestChangePassword_LocksAfterRepeatedFailures(t *testing.T) {
 }
 
 func TestChangePassword_TooShort(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	u := newTestUser(t)
 
@@ -140,6 +146,7 @@ func TestChangePassword_TooShort(t *testing.T) {
 }
 
 func TestChangePassword_NoPassword(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	n := atomic.AddInt64(&seq, 1)
 	email := fmt.Sprintf("federated-%d-%d@example.com", time.Now().UnixNano(), n)
@@ -158,6 +165,7 @@ func TestChangePassword_NoPassword(t *testing.T) {
 }
 
 func TestChangePassword_ClearsFailureCounter(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	u := newTestUser(t)
 	ctx := context.Background()
@@ -198,6 +206,7 @@ func TestReplacePasswordHash_RejectsStaleHash(t *testing.T) {
 // two requests that both know the current password must not both succeed:
 // the loser would sign out the winner's other sessions
 func TestChangePassword_ConcurrentChangesOnlyOneWins(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	u := newTestUser(t)
 	ctx := context.Background()

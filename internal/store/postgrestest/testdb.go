@@ -130,6 +130,17 @@ func Main(m *testing.M, dbName string, set func(*postgres.Store)) {
 	os.Exit(code)
 }
 
+// Require skips t when the package's TestMain found no reachable server and
+// so left its store nil. Call it before anything touches the store: at the
+// top of each fixture helper, and at the top of a test that reaches the
+// store (directly or through a service) before calling one.
+func Require(t testing.TB, store *postgres.Store) {
+	t.Helper()
+	if store == nil {
+		t.Skip("postgrestest: postgres not reachable, run `make compose-dev-up` first")
+	}
+}
+
 // New starts (or reuses) the integration test database dbName for a
 // single test, closing its pool automatically via t.Cleanup. See Start
 // for the dbName convention and the required environment.
