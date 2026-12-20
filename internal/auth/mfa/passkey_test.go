@@ -137,6 +137,58 @@ func TestPasskeyLogin_SignsIn(t *testing.T) {
 	}
 }
 
+// A passkey's signature counter must only move forward. An assertion whose
+// counter does not advance past the stored one signals a cloned authenticator
+// and is rejected. Regression test: verification compares against the live
+// `counter` column, which each sign-in advances, not the registration-time
+// value in the credential JSON (which never moves), so clone detection and
+// rollback protection actually work.
+func TestPasskeyLogin_CounterRollbackRejected(t *testing.T) {
+	s := newPasskeyService(t)
+	ctx := context.Background()
+	user := newTestUser(t)
+	key := passkeytest.New(t, testRPID, testOrigin)
+	method := register(t, s, user, key, passkeytest.RegisterOpts{})
+
+	// a normal sign-in advances the stored counter to 2
+	c := begin(t, s)
+	if _, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{Counter: 2})); err != nil {
+		t.Fatalf("first sign-in (counter 2): %v", err)
+	}
+	if got, err := sharedStore.GetMFAMethod(ctx, method.ID); err != nil {
+		t.Fatalf("reload method: %v", err)
+	} else if got.Counter != 2 {
+		t.Fatalf("stored counter = %d after a counter-2 sign-in, want 2", got.Counter)
+	}
+
+	// a clone presenting an older (1) or stale-equal (2) counter is rejected
+	for _, counter := range []uint32{1, 2} {
+		c := begin(t, s)
+		_, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{Counter: counter}))
+		if !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("sign-in with counter %d: error = %v, want ErrPasskeyInvalid", counter, err)
+		}
+	}
+
+	// the rejected attempts must not have lowered the stored counter
+	if got, err := sharedStore.GetMFAMethod(ctx, method.ID); err != nil {
+		t.Fatalf("reload method: %v", err)
+	} else if got.Counter != 2 {
+		t.Fatalf("stored counter = %d after rejected rollbacks, want it to stay 2", got.Counter)
+	}
+
+	// a genuine advance still signs in and moves the counter on
+	c = begin(t, s)
+	if _, err := finish(s, c, key.Sign(t, c.challenge, user.ID.Bytes[:], passkeytest.SignOpts{Counter: 3})); err != nil {
+		t.Fatalf("later sign-in (counter 3): %v", err)
+	}
+	if got, err := sharedStore.GetMFAMethod(ctx, method.ID); err != nil {
+		t.Fatalf("reload method: %v", err)
+	} else if got.Counter != 3 {
+		t.Fatalf("stored counter = %d after a counter-3 sign-in, want 3", got.Counter)
+	}
+}
+
 // the options ask for user verification and no particular account
 func TestBeginPasskeyLogin_RequiresUserVerification(t *testing.T) {
 	s := newPasskeyService(t)

@@ -125,10 +125,14 @@ func (s *Store) CreateWebAuthnMethod(ctx context.Context, p CreateWebAuthnMethod
 	return &m, nil
 }
 
-// UpdateWebAuthnCounter bumps the signature counter for a credential
+// UpdateWebAuthnCounter advances the signature counter for a credential and
+// records the use. The counter only ever moves forward (GREATEST), so a
+// concurrent or out-of-order request can never lower an advance made by
+// another, which is what makes clone detection meaningful; last_used_at is
+// always refreshed, including for authenticators that always report zero
 func (s *Store) UpdateWebAuthnCounter(ctx context.Context, id pgtype.UUID, counter int64) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE user_mfa_methods SET counter = $2, last_used_at = now()
+		`UPDATE user_mfa_methods SET counter = GREATEST(counter, $2), last_used_at = now()
 		 WHERE id = $1`, id, counter)
 	if err != nil {
 		return fmt.Errorf("update webauthn counter: %w", err)
