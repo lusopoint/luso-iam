@@ -88,6 +88,12 @@ func (h *Handler) passkeyFinish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		slog.Error("cas: passkey sign-in", "err", err)
+		// the session exists and its cookie is set by now; only the ticket
+		// hand-off to the app failed, so don't claim the sign-in itself did
+		if errors.Is(err, errIssueTicket) {
+			writeProblem(w, http.StatusInternalServerError, "ticket_error", "Could not issue a service ticket. Please try again.")
+			return
+		}
 		writeProblem(w, http.StatusInternalServerError, "passkey_error", "Could not create a login session. Please try again.")
 		return
 	}
