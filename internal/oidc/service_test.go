@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/lusopoint/lusoiam/internal/crypto"
@@ -506,6 +507,99 @@ func TestRefreshTokens_RotationInvalidatesOldToken(t *testing.T) {
 	if _, err := svc.RefreshTokens(context.Background(), client.ID, secret, second.RefreshToken, nil); err != nil {
 		t.Errorf("second refresh token should still be valid: %v", err)
 	}
+}
+
+// idTokenClaims reads an ID token's claims without checking the signature,
+// enough for tests that only look at what the token claims
+func idTokenClaims(t *testing.T, raw string) jwt.MapClaims {
+	t.Helper()
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
+		t.Fatalf("parse id_token: %v", err)
+	}
+	return claims
+}
+
+// assertSignIn checks the acr, amr and auth_time an ID token claims
+func assertSignIn(t *testing.T, label, raw, acr string, amr []string, authTime time.Time) {
+	t.Helper()
+	c := idTokenClaims(t, raw)
+	if c["acr"] != acr {
+		t.Errorf("%s: acr = %v, want %q", label, c["acr"], acr)
+	}
+	if got := fmt.Sprint(c["amr"]); got != fmt.Sprint(amr) {
+		t.Errorf("%s: amr = %s, want %v", label, got, amr)
+	}
+	if got, ok := c["auth_time"].(float64); !ok || int64(got) != authTime.Unix() {
+		t.Errorf("%s: auth_time = %v, want %d (the original sign-in)", label, c["auth_time"], authTime.Unix())
+	}
+}
+
+func TestRefreshTokens_KeepTheOriginalSignIn(t *testing.T) {
+	// a passkey sign-in has no password: a refreshed ID token must repeat
+	// what the user actually did (OIDC Core 12.2), not claim acr 0 / pwd
+	ctx := context.Background()
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess, err := sharedStore.CreateSession(ctx, postgres.CreateSessionParams{
+		UserID:    user.ID,
+		ExpiresAt: time.Now().Add(time.Hour),
+		ACR:       "1",
+		AMR:       []string{"hwk", "mfa"},
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	code, verifier := issueCode(t, svc, client, user, sess, nil)
+	tokens, err := svc.ExchangeCode(ctx, client.ID, secret, code, client.RedirectURIs[0], verifier)
+	if err != nil {
+		t.Fatalf("ExchangeCode: %v", err)
+	}
+	assertSignIn(t, "code exchange", tokens.IDToken, "1", []string{"hwk", "mfa"}, sess.CreatedAt)
+
+	// twice, so the values must survive being carried from one rotated token to the next
+	for i := 1; i <= 2; i++ {
+		time.Sleep(1100 * time.Millisecond) // a refresh-time auth_time would differ by a second
+		tokens, err = svc.RefreshTokens(ctx, client.ID, secret, tokens.RefreshToken, nil)
+		if err != nil {
+			t.Fatalf("refresh %d: %v", i, err)
+		}
+		assertSignIn(t, fmt.Sprintf("refresh %d", i), tokens.IDToken, "1", []string{"hwk", "mfa"}, sess.CreatedAt)
+	}
+}
+
+func TestRefreshTokens_TokenFromBeforeTheUpgradeKeepsOldClaims(t *testing.T) {
+	// a refresh token issued before migration 0013 has no stored sign-in:
+	// it keeps the old answer (acr 0, amr pwd, its own created_at), and that
+	// answer is then carried forward rather than moving with each refresh
+	ctx := context.Background()
+	svc := newTestService(t)
+	client, secret := newTestClient(t, clientOpts{})
+	user := newTestUser(t)
+	sess := newTestSession(t, user.ID)
+
+	created := time.Now().Add(-time.Hour).Truncate(time.Second)
+	rtID := "rt_" + mustRandom()
+	if _, err := sharedStore.Pool().Exec(ctx,
+		`INSERT INTO oidc_refresh_tokens (id, client_id, user_id, session_id, scopes, expires_at, created_at)
+		 VALUES ($1, $2, $3, $4, '{openid,offline_access}', now() + interval '1 day', $5)`,
+		rtID, client.ID, user.ID, sess.ID, created); err != nil {
+		t.Fatalf("insert pre-upgrade refresh token: %v", err)
+	}
+
+	tokens, err := svc.RefreshTokens(ctx, client.ID, secret, rtID, nil)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	assertSignIn(t, "first refresh", tokens.IDToken, "0", []string{"pwd"}, created)
+
+	tokens, err = svc.RefreshTokens(ctx, client.ID, secret, tokens.RefreshToken, nil)
+	if err != nil {
+		t.Fatalf("second refresh: %v", err)
+	}
+	assertSignIn(t, "second refresh", tokens.IDToken, "0", []string{"pwd"}, created)
 }
 
 func TestRefreshTokens_CannotExpandScope(t *testing.T) {

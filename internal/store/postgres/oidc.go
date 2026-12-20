@@ -202,9 +202,13 @@ func (s *Store) RevokeOIDCAccessToken(ctx context.Context, id string) error {
 }
 
 // Refresh tokens
+// a token issued before migration 0013 has no stored sign-in context and
+// reads as the old values: acr 0, amr pwd, auth_time its own created_at
 const oidcRefreshTokenColumns = `
 	id, client_id, user_id, session_id,
 	scopes, previous_id,
+	COALESCE(acr, '0') AS acr, COALESCE(amr, '{pwd}') AS amr,
+	COALESCE(auth_time, created_at) AS auth_time,
 	expires_at, rotated_at, revoked_at, created_at
 `
 
@@ -216,16 +220,21 @@ type CreateOIDCRefreshTokenParams struct {
 	SessionID  *pgtype.UUID
 	Scopes     []string
 	PreviousID *string // chain link for refresh token rotation
-	ExpiresAt  time.Time
+	// how the user signed in for this grant, copied from the authorization
+	// code and carried forward unchanged on every rotation
+	ACR       string
+	AMR       []string
+	AuthTime  time.Time
+	ExpiresAt time.Time
 }
 
 func insertOIDCRefreshToken(ctx context.Context, db execer, p CreateOIDCRefreshTokenParams) error {
 	_, err := db.Exec(ctx,
 		`INSERT INTO oidc_refresh_tokens
-		     (id, client_id, user_id, session_id, scopes, previous_id, expires_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		     (id, client_id, user_id, session_id, scopes, previous_id, acr, amr, auth_time, expires_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 		p.ID, p.ClientID, p.UserID, p.SessionID,
-		p.Scopes, p.PreviousID, p.ExpiresAt,
+		p.Scopes, p.PreviousID, p.ACR, p.AMR, p.AuthTime, p.ExpiresAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert oidc_refresh_token: %w", err)
