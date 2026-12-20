@@ -1,24 +1,14 @@
-// Package postgrestest connects integration tests to a real, migrated
-// Postgres database rather than a mock.
-//
-// It does not manage its own Postgres process. It expects one to already
-// be reachable locally that's `make compose-dev-up` (the same
-// container used for `make dev-server`); in CI it's a service container
-// (see .github/workflows/ga-test.yml). Each caller gets its own
-// database, created on demand, on that shared server: this keeps
-// packages whose tests run concurrently (`go test ./...` runs different
-// packages' test binaries in parallel) from truncating each other's
-// fixtures, and keeps tests from ever touching a developer's real "iam"
-// dev data.
 package postgrestest
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -200,16 +190,25 @@ func ensureDatabaseExists(ctx context.Context, base, dbName string) error {
 	return nil
 }
 
-// serverUnavailable reports whether a connect error means no usable server
-// answered: refused, timed out, unresolvable host. A server that answered
-// with an error (authentication, unknown role or database) is reachable and
-// misconfigured, except while it is still starting up (57P03).
+// serverUnavailable reports whether a connect error means no server is there
+// to talk to yet, the one case tests may skip on: connection refused or
+// unreachable, timed out, the port open but closed before Postgres answered
+// (a container still starting), or Postgres saying it is starting up (57P03).
+// Anything else is a setup error that must fail the run, for example a
+// refused login, TLS refused or rejected, or a host name that doesn't resolve.
 func serverUnavailable(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return pgErr.Code == "57P03" // cannot_connect_now: starting up
 	}
-	return true
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETUNREACH) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		pgconn.Timeout(err)
 }
 
 // truncateAll wipes every application table so each test run starts from

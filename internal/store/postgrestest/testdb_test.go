@@ -3,10 +3,15 @@ package postgrestest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/url"
+	"syscall"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // TestNew_MigratesAndConnects is a smoke test for the helper itself: the
@@ -69,4 +74,61 @@ func TestStart_ClassifiesConnectErrors(t *testing.T) {
 			t.Fatalf("error = %v, want a setup failure that is not ErrUnavailable", err)
 		}
 	})
+
+	t.Run("tls refused fails", func(t *testing.T) {
+		// needs a reachable server without TLS, like the dev container
+		conn, err := pgx.Connect(ctx, real)
+		if err != nil {
+			t.Skipf("postgres not reachable: %v", err)
+		}
+		_ = conn.Close(ctx)
+		u, err := url.Parse(real)
+		if err != nil {
+			t.Fatalf("parse base url: %v", err)
+		}
+		q := u.Query()
+		q.Set("sslmode", "require")
+		u.RawQuery = q.Encode()
+		if conn, err := pgx.Connect(ctx, u.String()); err == nil {
+			_ = conn.Close(ctx)
+			t.Skip("this server accepts TLS, nothing to refuse")
+		}
+		t.Setenv("TEST_DATABASE_URL", u.String())
+		_, _, err = Start(ctx, "iam_test_postgrestest_classify")
+		if err == nil || errors.Is(err, ErrUnavailable) {
+			t.Fatalf("error = %v, want a setup failure that is not ErrUnavailable", err)
+		}
+	})
+}
+
+// serverUnavailable only lets a missing server skip the suite; every other
+// connect failure is a configuration problem. DB-free, so it always runs.
+func TestServerUnavailable(t *testing.T) {
+	dial := func(errno syscall.Errno) error {
+		return fmt.Errorf("dial error: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errno})
+	}
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"connection refused", dial(syscall.ECONNREFUSED), true},
+		{"host unreachable", dial(syscall.EHOSTUNREACH), true},
+		{"network unreachable", dial(syscall.ENETUNREACH), true},
+		{"reset while starting", dial(syscall.ECONNRESET), true},
+		{"closed before answering", fmt.Errorf("receive message: %w", io.ErrUnexpectedEOF), true},
+		{"timed out", fmt.Errorf("dial error: timeout: %w", context.DeadlineExceeded), true},
+		{"server starting up", &pgconn.PgError{Code: "57P03"}, true},
+		{"wrong password", &pgconn.PgError{Code: "28P01"}, false},
+		{"no pg_hba entry", &pgconn.PgError{Code: "28000"}, false},
+		{"tls refused", errors.New("tls error: server refused TLS connection"), false},
+		{"host does not resolve", fmt.Errorf("hostname resolving error: %w", &net.DNSError{Err: "no such host", IsNotFound: true}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := serverUnavailable(tc.err); got != tc.want {
+				t.Fatalf("serverUnavailable(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
 }
