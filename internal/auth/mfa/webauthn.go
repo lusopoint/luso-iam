@@ -208,36 +208,50 @@ func (s *Service) BeginWebAuthnLogin(
 	return opts, nil
 }
 
+// PasskeyFactor returns the RFC 8176 AMR value for the key behind a WebAuthn
+// assertion: "hwk" for a device-bound key, "swk" for a backup-eligible
+// (synced, multi-device) one. A backup-eligible credential can be copied off
+// its device, so it is only software-secured and must not claim "hwk". User
+// verification is reported separately, by the caller adding "mfa".
+func PasskeyFactor(parsed *protocol.ParsedCredentialAssertionData) string {
+	if parsed.Response.AuthenticatorData.Flags.HasBackupEligible() {
+		return "swk"
+	}
+	return "hwk"
+}
+
 // FinishWebAuthnLogin completes the assertion ceremony, on success it
 // returns the matching credentials method id so the caller can update
-// last_used_at and the sign counter
+// last_used_at and the sign counter, plus the RFC 8176 AMR factor for the
+// key ("hwk" or "swk") so the caller records an accurate authentication method
 func (s *Service) FinishWebAuthnLogin(
 	ctx context.Context, r *http.Request, w http.ResponseWriter, user *postgres.User,
-) (*postgres.UserMFAMethod, error) {
+) (*postgres.UserMFAMethod, string, error) {
 	if s.webauthn == nil {
-		return nil, ErrWebAuthnDisabled
+		return nil, "", ErrWebAuthnDisabled
 	}
 
 	sessionData, err := s.readWebAuthnSession(r)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	waUser, methods, err := s.buildWebAuthnUser(ctx, user)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	parsed, err := protocol.ParseCredentialRequestResponse(r)
 	if err != nil {
-		return nil, fmt.Errorf("parse assertion: %w", err)
+		return nil, "", fmt.Errorf("parse assertion: %w", err)
 	}
 
 	cred, err := s.webauthn.ValidateLogin(waUser, *sessionData, parsed)
 	if err != nil {
-		return nil, fmt.Errorf("verify assertion: %w", err)
+		return nil, "", fmt.Errorf("verify assertion: %w", err)
 	}
 	s.clearWebAuthnSession(w, secureFromRequest(r))
+	factor := PasskeyFactor(parsed)
 
 	// find the matching method row to update its counter
 	for i := range methods {
@@ -248,11 +262,11 @@ func (s *Service) FinishWebAuthnLogin(
 		if string(stored.ID) == string(cred.ID) {
 			_ = s.store.UpdateWebAuthnCounter(ctx, methods[i].ID,
 				int64(cred.Authenticator.SignCount))
-			return &methods[i], nil
+			return &methods[i], factor, nil
 		}
 	}
 	// library verified it, but we can't find the row should never happen
-	return nil, errors.New("mfa: webauthn credential not found after verification")
+	return nil, "", errors.New("mfa: webauthn credential not found after verification")
 }
 
 // writeWebAuthnSession persists the ceremony state in a signed cookie

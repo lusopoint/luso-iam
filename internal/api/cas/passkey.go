@@ -20,10 +20,6 @@ import (
 // so it can't tell an unknown key from a bad response, the audit log has why
 const passkeyRejected = "This passkey can't be used to sign in here. Use your email and password instead."
 
-// AMR for a passkey that verified the user: a hardware-bound key plus the
-// user's fingerprint, face or PIN, so the sign-in counts as MFA (ACR 1)
-var passkeyAMR = []string{"hwk", "mfa"}
-
 func (h *Handler) passkeysEnabled() bool {
 	return h.mfa != nil && h.mfa.WebAuthnEnabled()
 }
@@ -79,8 +75,11 @@ func (h *Handler) passkeyFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dest, err := h.signIn(w, r, login.User.ID, target, "1", passkeyAMR,
-		map[string]any{"method": "passkey", "mfa": true, "amr": passkeyAMR})
+	// AMR comes from the verified assertion: the key factor
+	// ("hwk" for a device-bound key, "swk" for a synced one) plus "mfa"
+	// since the passkey verified the user, so the sign-in counts as MFA (ACR 1)
+	dest, err := h.signIn(w, r, login.User.ID, target, "1", login.AMR,
+		map[string]any{"method": "passkey", "mfa": true, "amr": login.AMR})
 	if err != nil {
 		// disabled, locked or deleted in the race window after the passkey
 		// verified; signIn already audited the failure

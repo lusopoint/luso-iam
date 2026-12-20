@@ -18,11 +18,11 @@ import (
 	"github.com/lusopoint/lusoiam/internal/store/postgres"
 )
 
-// Passkey sign-in: the user signs in with a passkey alone, no password and no
-// second step. The passkey must verify the user (fingerprint, face or PIN),
-// so it counts as two factors: the device and the user's verification.
-// The ceremony is usernameless, the browser picks the passkey and returns the
-// user handle (the user's UUID) that was stored with it at registration.
+// Passkey sign-in: the user signs in with a passkey alone, no password and no second step
+// the passkey must verify the user (fingerprint, face or PIN)
+// so it counts as two factors: the device and the user's verification
+// the ceremony is usernameless, the browser picks the passkey and returns the
+// user handle (the user's UUID) that was stored with it at registration
 
 var (
 	// ErrPasskeyChallenge means the sign-in challenge cookie is missing,
@@ -58,6 +58,10 @@ const (
 type PasskeyLogin struct {
 	User   *postgres.User
 	Method *postgres.UserMFAMethod
+	// AMR is the RFC 8176 authentication-method list for the session: the
+	// key factor ("hwk" device-bound or "swk" synced) plus "mfa", since the
+	// passkey verified the user. Empty on a failed sign-in.
+	AMR []string
 }
 
 // BeginPasskeyLogin starts a usernameless sign-in ceremony and stores its
@@ -198,7 +202,11 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, r *http.Request, w htt
 			if err := s.store.TouchUserLastLogin(ctx, user.ID); err != nil {
 				slog.Warn("mfa: touch last_login_at", "err", err)
 			}
-			return &PasskeyLogin{User: user, Method: &methods[i]}, nil
+			return &PasskeyLogin{
+				User:   user,
+				Method: &methods[i],
+				AMR:    []string{PasskeyFactor(parsed), "mfa"},
+			}, nil
 		}
 	}
 	// the library verified a credential from this list, so this can't happen

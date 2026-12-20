@@ -108,7 +108,7 @@ func (h *Handler) buildDiscovery() pkgoidc.DiscoveryDocument {
 		TokenEndpointAuthMethods:      []string{"client_secret_basic", "client_secret_post"},
 		CodeChallengeMethodsSupported: []string{"S256"},
 		ACRValuesSupported:            []string{"0", "1"},
-		AMRValuesSupported:            []string{"pwd", "mfa", "totp", "hwk"},
+		AMRValuesSupported:            []string{"pwd", "mfa", "totp", "hwk", "swk"},
 		ClaimsParameterSupported:      false,
 		RequestParameterSupported:     false,
 		RequestURIParameterSupported:  false,

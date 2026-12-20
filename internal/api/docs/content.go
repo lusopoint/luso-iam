@@ -199,7 +199,7 @@ func apiGroups() []EndpointGroup {
 				{"GET", "/cas/login", AccessPublic, "CAS login. Authenticates the user. Issues a service ticket for the requested service."},
 				{"POST", "/cas/login", AccessPublic, "Credential submission for CAS login."},
 				{"POST", "/cas/login/passkey/begin", AccessPublic, "Starts a passkey sign-in without a password. Returns WebAuthn options that require user verification (fingerprint, face, or PIN)."},
-				{"POST", "/cas/login/passkey/finish", AccessPublic, "Completes a passkey sign-in. Takes the login page's service, next, and rd as query parameters. The session counts as MFA (acr 1, amr hwk and mfa), so no second step follows. Each challenge signs in once. A temporary password lockout does not block it; a locked or disabled account does."},
+				{"POST", "/cas/login/passkey/finish", AccessPublic, "Completes a passkey sign-in. Takes the login page's service, next, and rd as query parameters. The session counts as MFA (acr 1; amr mfa plus hwk for a device-bound key or swk for a synced one), so no second step follows. Each challenge signs in once. A temporary password lockout does not block it; a locked or disabled account does."},
 				{"GET", "/cas/logout", AccessSession, "Ends the session (single logout)."},
 				{"GET", "/cas/validate", AccessSpec, "CAS 1.0 ticket validation (plain text)."},
 				{"GET", "/cas/serviceValidate", AccessSpec, "CAS 2.0 ticket validation."},
