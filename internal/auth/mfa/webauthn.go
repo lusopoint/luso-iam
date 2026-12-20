@@ -49,6 +49,10 @@ func (s *Service) buildWebAuthnUser(ctx context.Context, user *postgres.User) (*
 			// do not fail the whole ceremony we should log when we have a proper logger
 			continue
 		}
+		// verify against the column so clone detection and rollback protection
+		// use the latest value, not the stale one (a zero column stays zero,
+		// which is correct for authenticators that never report a counter)
+		c.Authenticator.SignCount = uint32(m.Counter)
 		creds = append(creds, c)
 		keep = append(keep, m)
 	}

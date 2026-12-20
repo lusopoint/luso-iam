@@ -88,7 +88,7 @@ func (a *Authenticator) Register(t testing.TB, challenge string, o RegisterOpts)
 	if o.BackupEligible {
 		regFlags |= flagBackupEligible | flagBackupState
 	}
-	authData := a.authData(regFlags)
+	authData := a.authData(regFlags, 0)
 	authData = append(authData, make([]byte, 16)...) // AAGUID, none
 	authData = binary.BigEndian.AppendUint16(authData, uint16(len(a.CredentialID)))
 	authData = append(authData, a.CredentialID...)
@@ -129,6 +129,11 @@ type SignOpts struct {
 	// BackupEligible sets the BE+BS flags in the assertion, modelling a
 	// synced passkey. Must match how the key was registered.
 	BackupEligible bool
+	// Counter is the signature counter in the assertion. 0 (the default)
+	// models a synced passkey that never counts; a real device-bound key
+	// raises it each use, and a value that does not advance past the stored
+	// one is how a cloned authenticator is detected.
+	Counter uint32
 }
 
 // Sign answers navigator.credentials.get() for the base64url challenge, as
@@ -150,7 +155,7 @@ func (a *Authenticator) Sign(t testing.TB, challenge string, userHandle []byte, 
 		userHandle = o.UserHandle
 	}
 
-	authData := a.authData(flags)
+	authData := a.authData(flags, o.Counter)
 	clientData := a.clientData(t, "webauthn.get", challenge, origin)
 	clientHash := sha256.Sum256(clientData)
 	digest := sha256.Sum256(append(append([]byte{}, authData...), clientHash[:]...))
@@ -172,12 +177,12 @@ func (a *Authenticator) Sign(t testing.TB, challenge string, userHandle []byte, 
 	})
 }
 
-// authData is the RP ID hash, the flags and a zero signature counter
-func (a *Authenticator) authData(flags byte) []byte {
+// authData is the RP ID hash, the flags and the signature counter
+func (a *Authenticator) authData(flags byte, counter uint32) []byte {
 	rpHash := sha256.Sum256([]byte(a.RPID))
 	out := append([]byte{}, rpHash[:]...)
 	out = append(out, flags)
-	return binary.BigEndian.AppendUint32(out, 0)
+	return binary.BigEndian.AppendUint32(out, counter)
 }
 
 func (a *Authenticator) clientData(t testing.TB, typ, challenge, origin string) []byte {
