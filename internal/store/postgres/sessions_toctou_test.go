@@ -27,6 +27,7 @@ var seq int64
 
 func newUser(t *testing.T) *postgres.User {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	n := atomic.AddInt64(&seq, 1)
 	email := fmt.Sprintf("toctou-%d-%d@example.com", time.Now().UnixNano(), n)
 	u, err := sharedStore.CreateUser(context.Background(), postgres.CreateUserParams{Email: &email})

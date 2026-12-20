@@ -32,6 +32,7 @@ func uniqueName(prefix string) string {
 
 func newTestUser(t *testing.T) *postgres.User {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	email := uniqueName("user") + "@example.com"
 	u, err := sharedStore.CreateUser(context.Background(), postgres.CreateUserParams{Email: &email})
 	if err != nil {
@@ -42,6 +43,7 @@ func newTestUser(t *testing.T) *postgres.User {
 
 func newTestSession(t *testing.T, userID pgtype.UUID) *postgres.Session {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	sess, err := sharedStore.CreateSession(context.Background(), postgres.CreateSessionParams{
 		UserID:    userID,
 		ExpiresAt: time.Now().Add(time.Hour),
@@ -58,6 +60,7 @@ func newTestSession(t *testing.T, userID pgtype.UUID) *postgres.Session {
 // code uses) and returns the registered service row.
 func newTestCASService(t *testing.T, pattern string) *postgres.CASService {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	svc, err := sharedStore.CreateCASService(context.Background(), postgres.CreateCASServiceParams{
 		Name:               uniqueName("service"),
 		ServiceURLPattern:  pattern,
@@ -73,6 +76,7 @@ func newTestCASService(t *testing.T, pattern string) *postgres.CASService {
 // --- ResolveService ---------------------------------------------------
 
 func TestResolveService_EmptyURL(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	_, err := svc.ResolveService(context.Background(), "")
 	if !errors.Is(err, ErrUnauthorizedService) {
@@ -81,6 +85,7 @@ func TestResolveService_EmptyURL(t *testing.T) {
 }
 
 func TestResolveService_NotRegistered(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	_, err := svc.ResolveService(context.Background(), "https://"+uniqueName("nowhere")+".example.com/")
 	if !errors.Is(err, ErrUnauthorizedService) {
@@ -89,6 +94,7 @@ func TestResolveService_NotRegistered(t *testing.T) {
 }
 
 func TestResolveService_ExactMatch(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	host := uniqueName("app") + ".example.com"
 	registered := newTestCASService(t, "https://"+host+"/callback")
@@ -103,6 +109,7 @@ func TestResolveService_ExactMatch(t *testing.T) {
 }
 
 func TestResolveService_WildcardMatch(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	host := uniqueName("app") + ".example.com"
 	newTestCASService(t, "https://"+host+"/*")
@@ -114,6 +121,7 @@ func TestResolveService_WildcardMatch(t *testing.T) {
 }
 
 func TestResolveService_WildcardDoesNotMatchOtherHost(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	host := uniqueName("app") + ".example.com"
 	newTestCASService(t, "https://"+host+"/*")
@@ -137,6 +145,7 @@ func TestValidate_MalformedTicketRejectedWithoutTouchingStore(t *testing.T) {
 }
 
 func TestIssueAndValidate_HappyPath(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	host := uniqueName("app") + ".example.com"
 	newTestCASService(t, "https://"+host+"/*")
@@ -165,6 +174,7 @@ func TestIssueAndValidate_HappyPath(t *testing.T) {
 }
 
 func TestValidate_TicketIsSingleUse(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	// The core CAS security property: a service ticket presented to
 	// serviceValidate a second time must be rejected otherwise a
 	// ticket sniffed off the wire (it travels in a URL query param) is
@@ -190,6 +200,7 @@ func TestValidate_TicketIsSingleUse(t *testing.T) {
 }
 
 func TestValidate_DisabledUserRejected(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	// Defence in depth for the TOCTOU case: a live (non-revoked) session
 	// exists for a user who is no longer active. Every disable path revokes
 	// sessions, so this only arises from the race the store fix closes — we
@@ -226,6 +237,7 @@ func TestValidate_DisabledUserRejected(t *testing.T) {
 }
 
 func TestValidate_DeletedUserRejected(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	// A ticket whose user was deleted after issuance must be rejected.
 	// SoftDeleteUser revokes the session in the same transaction, so the
 	// session lookup is what catches it here — the user-not-found branch is
@@ -252,6 +264,7 @@ func TestValidate_DeletedUserRejected(t *testing.T) {
 }
 
 func TestValidate_ServiceURLMismatchRejected(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	// A ticket minted for one service URL must not validate against a
 	// different one, even under the same registered CAS service pattern.
 	svc := New(sharedStore)
@@ -273,6 +286,7 @@ func TestValidate_ServiceURLMismatchRejected(t *testing.T) {
 }
 
 func TestValidate_UnknownTicketRejected(t *testing.T) {
+	postgrestest.Require(t, sharedStore)
 	svc := New(sharedStore)
 	_, err := svc.Validate(context.Background(), "ST-"+uniqueName("nonexistent"), "https://app.example.com/")
 	if !errors.Is(err, ErrInvalidTicket) {

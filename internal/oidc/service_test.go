@@ -32,6 +32,7 @@ func uniqueName(prefix string) string {
 
 func newTestService(t *testing.T) *Service {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	km, err := crypto.LoadOrGenerate("")
 	if err != nil {
 		t.Fatalf("generate signing key: %v", err)
@@ -41,6 +42,7 @@ func newTestService(t *testing.T) *Service {
 
 func newTestUser(t *testing.T) *postgres.User {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	email := uniqueName("user") + "@example.com"
 	name := "Test User"
 	u, err := sharedStore.CreateUser(context.Background(), postgres.CreateUserParams{
@@ -55,6 +57,7 @@ func newTestUser(t *testing.T) *postgres.User {
 
 func newTestSession(t *testing.T, userID pgtype.UUID) *postgres.Session {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 	sess, err := sharedStore.CreateSession(context.Background(), postgres.CreateSessionParams{
 		UserID:    userID,
 		ExpiresAt: time.Now().Add(time.Hour),
@@ -82,6 +85,7 @@ type clientOpts struct {
 
 func newTestClient(t *testing.T, opts clientOpts) (*postgres.OIDCClient, string) {
 	t.Helper()
+	postgrestest.Require(t, sharedStore)
 
 	scopes := opts.scopes
 	if scopes == nil {
