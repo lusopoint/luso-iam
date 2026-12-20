@@ -221,7 +221,8 @@ func (h *Handler) challengeWebAuthnFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if _, err := h.mfa.FinishWebAuthnLogin(r.Context(), r, w, user); err != nil {
+	_, factor, err := h.mfa.FinishWebAuthnLogin(r.Context(), r, w, user)
+	if err != nil {
 		slog.Warn("mfa: webauthn finish", "err", err)
 		if h.audit != nil {
 			h.audit.Log(r.Context(), audit.FromRequest(r, audit.Event{
@@ -236,8 +237,9 @@ func (h *Handler) challengeWebAuthnFinish(w http.ResponseWriter, r *http.Request
 
 	// we need to complete the challenge but return JSON (since the
 	// browser called us via fetch). Mint the session + ticket here and
-	// return the redirect URL
-	dest, err := h.finishChallenge(w, r, ch, userID, []string{"pwd", "hwk"})
+	// return the redirect URL. factor is the key's RFC 8176 AMR ("hwk" for a
+	// device-bound key, "swk" for a synced one), alongside the password
+	dest, err := h.finishChallenge(w, r, ch, userID, []string{"pwd", factor})
 	if err != nil {
 		if errors.Is(err, session.ErrUserInactive) {
 			http.Error(w, "Your account has been disabled. Contact your administrator.", http.StatusForbidden)

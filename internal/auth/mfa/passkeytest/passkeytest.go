@@ -1,6 +1,3 @@
-// Package passkeytest is a software passkey for tests: it answers WebAuthn
-// registration and sign-in ceremonies like a real authenticator would, so the
-// server side can be tested without a browser
 package passkeytest
 
 import (
@@ -17,11 +14,17 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 )
 
+// software passkey for tests: it answers WebAuthn
+// registration and sign-in ceremonies like a real authenticator would, so the
+// server side can be tested without a browser
+
 // authenticator data flags (WebAuthn §6.1)
 const (
-	flagUserPresent  = 0x01
-	flagUserVerified = 0x04
-	flagAttestedData = 0x40
+	flagUserPresent    = 0x01
+	flagUserVerified   = 0x04
+	flagBackupEligible = 0x08
+	flagBackupState    = 0x10
+	flagAttestedData   = 0x40
 )
 
 var b64u = base64.RawURLEncoding
@@ -53,6 +56,10 @@ func New(t testing.TB, rpID, origin string) *Authenticator {
 type RegisterOpts struct {
 	// RK is reported in the credProps extension, nil leaves credProps out
 	RK *bool
+	// BackupEligible sets the BE+BS flags, modelling a synced (multi-device)
+	// passkey. The flag is immutable, so a key registered this way must sign
+	// with it too. Left false, the key is device-bound (single-device).
+	BackupEligible bool
 }
 
 // Register answers navigator.credentials.create() for the base64url
@@ -77,7 +84,11 @@ func (a *Authenticator) Register(t testing.TB, challenge string, o RegisterOpts)
 		t.Fatalf("passkeytest: encode public key: %v", err)
 	}
 
-	authData := a.authData(flagUserPresent | flagUserVerified | flagAttestedData)
+	regFlags := byte(flagUserPresent | flagUserVerified | flagAttestedData)
+	if o.BackupEligible {
+		regFlags |= flagBackupEligible | flagBackupState
+	}
+	authData := a.authData(regFlags)
 	authData = append(authData, make([]byte, 16)...) // AAGUID, none
 	authData = binary.BigEndian.AppendUint16(authData, uint16(len(a.CredentialID)))
 	authData = append(authData, a.CredentialID...)
@@ -115,6 +126,9 @@ type SignOpts struct {
 	NoUserVerification bool
 	// Origin overrides the origin, as a phishing site would send
 	Origin string
+	// BackupEligible sets the BE+BS flags in the assertion, modelling a
+	// synced passkey. Must match how the key was registered.
+	BackupEligible bool
 }
 
 // Sign answers navigator.credentials.get() for the base64url challenge, as
@@ -124,6 +138,9 @@ func (a *Authenticator) Sign(t testing.TB, challenge string, userHandle []byte, 
 	flags := byte(flagUserPresent | flagUserVerified)
 	if o.NoUserVerification {
 		flags = flagUserPresent
+	}
+	if o.BackupEligible {
+		flags |= flagBackupEligible | flagBackupState
 	}
 	origin := a.Origin
 	if o.Origin != "" {

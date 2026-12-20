@@ -253,6 +253,20 @@ func lastLoginEvent(t *testing.T, eventType string, user pgtype.UUID) map[string
 	return meta
 }
 
+// toStrings converts a JSON-decoded array (any of []any of strings) to
+// []string, for comparing an audit event's amr metadata
+func toStrings(v any) []string {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, len(arr))
+	for i, e := range arr {
+		out[i], _ = e.(string)
+	}
+	return out
+}
+
 // a passkey sign-in is one step and counts as MFA
 func TestPasskeyFinish_SignsIn(t *testing.T) {
 	e := newEnv(t, true)
@@ -272,6 +286,43 @@ func TestPasskeyFinish_SignsIn(t *testing.T) {
 	}
 	if meta := lastLoginEvent(t, audit.EventLoginSuccess, user.ID); meta["method"] != "passkey" || meta["mfa"] != true {
 		t.Fatalf("login_success metadata %v, want method passkey and mfa true", meta)
+	}
+}
+
+// a synced (backup-eligible) passkey is only software-secured, so its AMR
+// must be swk, not hwk (RFC 8176). The device-bound case is covered by
+// TestPasskeyFinish_SignsIn, whose authenticator sets no backup flags.
+func TestPasskeyFinish_SyncedKeyReportsSWK(t *testing.T) {
+	e := newEnv(t, true)
+	user := newUser(t)
+
+	// register a backup-eligible key; the BE flag is immutable, so it must
+	// sign backup-eligible too
+	key := passkeytest.New(t, testRPID, testOrigin)
+	rec := httptest.NewRecorder()
+	opts, err := e.mfa.BeginWebAuthnRegistration(context.Background(), rec, user, true)
+	if err != nil {
+		t.Fatalf("begin registration: %v", err)
+	}
+	reg := key.Register(t, b64(opts.Response.Challenge), passkeytest.RegisterOpts{BackupEligible: true})
+	rr := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(reg))
+	for _, c := range rec.Result().Cookies() {
+		rr.AddCookie(c)
+	}
+	if _, err := e.mfa.FinishWebAuthnRegistration(context.Background(), rr, httptest.NewRecorder(), user, ""); err != nil {
+		t.Fatalf("finish registration: %v", err)
+	}
+
+	challenge, cookies := e.beginPasskey(t)
+	body := key.Sign(t, challenge, user.ID.Bytes[:], passkeytest.SignOpts{BackupEligible: true})
+	srec := e.finishPasskey("next="+url.QueryEscape("/account/"), body, cookies)
+	redirectOf(t, srec)
+	s := sessionFrom(t, srec)
+	if s.ACR != "1" || !slices.Equal(s.AMR, []string{"swk", "mfa"}) {
+		t.Fatalf("session ACR %q AMR %v, want ACR 1 AMR [swk mfa]", s.ACR, s.AMR)
+	}
+	if meta := lastLoginEvent(t, audit.EventLoginSuccess, user.ID); !slices.Equal(toStrings(meta["amr"]), []string{"swk", "mfa"}) {
+		t.Fatalf("login_success amr %v, want [swk mfa]", meta["amr"])
 	}
 }
 
