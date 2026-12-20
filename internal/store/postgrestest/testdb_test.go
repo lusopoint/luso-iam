@@ -76,6 +76,10 @@ func TestStart_ClassifiesConnectErrors(t *testing.T) {
 		q := u.Query()
 		q.Del("password")
 		u.RawQuery = q.Encode()
+		if conn, err := pgx.Connect(ctx, u.String()); err == nil {
+			_ = conn.Close(ctx)
+			t.Skip("this server ignores passwords (trust auth), nothing to refuse")
+		}
 		t.Setenv("TEST_DATABASE_URL", u.String())
 		_, _, err = Start(ctx, "iam_test_postgrestest_classify")
 		if err == nil || errors.Is(err, ErrUnavailable) {
