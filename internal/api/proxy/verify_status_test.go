@@ -53,6 +53,18 @@ func disable(t *testing.T, id pgtype.UUID) {
 	}
 }
 
+// setStatusOnly changes the account status in SQL without revoking anything,
+// unlike UpdateUser, which also signs the user out. It models a session that
+// outlived a disable (one created in the sign-in TOCTOU window), so the 401
+// can only come from the status check, not from a revoked session.
+func setStatusOnly(t *testing.T, id pgtype.UUID, status string) {
+	t.Helper()
+	if _, err := sharedStore.Pool().Exec(context.Background(),
+		`UPDATE users SET status = $2 WHERE id = $1`, id, status); err != nil {
+		t.Fatalf("set status: %v", err)
+	}
+}
+
 func dbHandler() (*Handler, *session.Service) {
 	signer := crypto.NewCookieSigner("proxy-test-secret-0123456789abcdef")
 	sessions := session.New(session.Config{Store: sharedStore, Signer: signer})
@@ -100,7 +112,12 @@ func TestVerify_SessionPath_StatusChecked(t *testing.T) {
 
 	// the session is still valid and unrevoked, but the account is now
 	// disabled: forward auth must fail closed (the TOCTOU defence)
-	disable(t, user.ID)
+	setStatusOnly(t, user.ID, "disabled")
+	if active, err := sharedStore.ListSessionsForUser(context.Background(), user.ID); err != nil {
+		t.Fatalf("list sessions: %v", err)
+	} else if len(active) != 1 {
+		t.Fatalf("%d active sessions after the status change, want 1: the test must reach the status check", len(active))
+	}
 	if w := do(); w.Code != http.StatusUnauthorized {
 		t.Fatalf("disabled user: got %d, want 401", w.Code)
 	} else if w.Header().Get("X-Auth-Sub") != "" {
