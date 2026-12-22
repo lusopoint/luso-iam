@@ -18,7 +18,7 @@
       class="inline"
       method="POST"
       action="/mfa/methods/{{ .ID }}/delete"
-      onsubmit="return confirm('Remove this authenticator?');"
+      data-confirm="Remove this authenticator app? You won't be able to use its codes to sign in."
     >
       <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}" />
       <button class="btn-link" type="submit">Remove</button>
@@ -47,7 +47,7 @@
       class="inline"
       method="POST"
       action="/mfa/methods/{{ .ID }}/delete"
-      onsubmit="return confirm('Remove this security key?');"
+      data-confirm="Remove this security key or passkey? You won't be able to use it to sign in."
     >
       <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}" />
       <button class="btn-link" type="submit">Remove</button>
@@ -89,11 +89,7 @@
       class="inline"
       method="POST"
       action="/mfa/enroll/backup"
-      onsubmit="
-        return confirm(
-          'Generating new codes invalidates any existing codes. Continue?',
-        );
-      "
+      {{ if .HasBackupCodes }}data-confirm="Generating new codes invalidates your existing codes. Continue?"{{ end }}
     >
       <input type="hidden" name="_csrf" value="{{ .CSRFToken }}" />
       <button class="btn-secondary" type="submit">
@@ -104,7 +100,9 @@
   </div>
   <a class="back" href="/account/security">Back to your account</a>
 </main>
-{{end}} {{define "scripts"}} {{ if .WebAuthnEnabled }}
+{{end}} {{define "scripts"}}
+<script src="/static/confirm-submit.js"></script>
+{{ if .WebAuthnEnabled }}
 <script src="/static/webauthn.js"></script>
 <script nonce="{{.CSPNonce}}">
   (function () {
