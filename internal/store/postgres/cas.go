@@ -16,27 +16,26 @@ const casServiceColumns = `
 	created_at, updated_at, deleted_at
 `
 
-// FindCASServiceForURL returns the enabled, non deleted service whose
-// match_pattern matches the given URL via SQL LIKE, returns ErrNotFound if no service matches
-func (s *Store) FindCASServiceForURL(ctx context.Context, serviceURL string) (*CASService, error) {
+// FindCASServicesForURL returns the enabled, non deleted services whose
+// match_pattern matches the given URL via SQL LIKE, most specific first
+//
+// LIKE compares plain text and knows nothing about hosts: callers must check
+// the host too, use the CAS service's ResolveService instead of this directly
+func (s *Store) FindCASServicesForURL(ctx context.Context, serviceURL string) ([]CASService, error) {
 	q := `SELECT ` + casServiceColumns + ` FROM cas_services
 	      WHERE deleted_at IS NULL
 	        AND enabled
 	        AND $1 LIKE match_pattern
-	      ORDER BY length(match_pattern) DESC
-	      LIMIT 1`
+	      ORDER BY length(match_pattern) DESC`
 	rows, err := s.pool.Query(ctx, q, serviceURL)
 	if err != nil {
 		return nil, fmt.Errorf("query cas_services: %w", err)
 	}
-	svc, err := pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[CASService])
+	svcs, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[CASService])
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("scan cas_service: %w", err)
+		return nil, fmt.Errorf("scan cas_services: %w", err)
 	}
-	return &svc, nil
+	return svcs, nil
 }
 
 type CreateCASServiceParams struct {
