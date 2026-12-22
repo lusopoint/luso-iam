@@ -54,14 +54,23 @@ func (s *Service) ResolveService(ctx context.Context, serviceURL string) (*postg
 	if serviceURL == "" {
 		return nil, ErrUnauthorizedService
 	}
-	svc, err := s.store.FindCASServiceForURL(ctx, normalizeServiceURL(serviceURL))
+	return s.findService(ctx, normalizeServiceURL(serviceURL))
+}
+
+// findService returns the most specific registered service for an already
+// normalized URL, skipping any whose pattern matched only because a wildcard
+// ran past the end of the host (see hostAllowed)
+func (s *Service) findService(ctx context.Context, serviceURL string) (*postgres.CASService, error) {
+	candidates, err := s.store.FindCASServicesForURL(ctx, serviceURL)
 	if err != nil {
-		if errors.Is(err, postgres.ErrNotFound) {
-			return nil, ErrUnauthorizedService
-		}
 		return nil, err
 	}
-	return svc, nil
+	for i := range candidates {
+		if hostAllowed(candidates[i].MatchPattern, serviceURL) {
+			return &candidates[i], nil
+		}
+	}
+	return nil, ErrUnauthorizedService
 }
 
 // IssueServiceTicket mints a fresh ST bound to (sessionID, serviceURL).
@@ -140,7 +149,7 @@ func (s *Service) Validate(ctx context.Context, ticketID, serviceURL string) (*V
 		return nil, ErrInvalidTicket
 	}
 
-	svc, err := s.store.FindCASServiceForURL(ctx, t.ServiceURL)
+	svc, err := s.findService(ctx, t.ServiceURL)
 	if err != nil {
 		// A ticket exists for this URL, so a service entry must have
 		// matched at issue time. If we can't find one now (e.g. it was
