@@ -1,0 +1,220 @@
+{{ define "reference" }}
+<section class="page" id="environment">
+  <h1>Settings</h1>
+  <p class="lede">
+    You configure the server with environment variables. With Docker Compose,
+    put them in <code>deployments/.env</code> and run
+    <code>docker compose up -d</code>.
+  </p>
+  <p>The Compose file fixes a few values itself (<code>DATABASE_URL</code>,
+  <code>SIGNING_KEY_PATH</code>, <code>ENV</code>, <code>LOG_LEVEL</code> and
+  <code>LOG_FORMAT</code>). To change one of those, edit
+  <code>docker-compose.yml</code>.</p>
+  <p><span class="tag req">required</span> you must set it.
+  <span class="tag secret">secret</span> never log it, commit it, or put it in
+  the YAML file.</p>
+
+  {{ range .EnvGroups }}
+  <h3 id="env-group-{{ slug .Title }}">{{ .Title }}</h3>
+  {{ if .Intro }}<p>{{ .Intro }}</p>{{ end }}
+  <div class="table">
+    <table class="settings">
+      <tbody>
+        {{ range .Vars }}
+        <tr id="env-{{ slug .Name }}">
+          <td>
+            <code>{{ .Name }}</code>
+            {{ if .Required }}<span class="tag req">required</span>{{ end }}
+            {{ if .Secret }}<span class="tag secret">secret</span>{{ end }}
+            {{ if .Default }}<span class="default">Default: <code>{{ .Default }}</code></span>{{ end }}
+          </td>
+          <td>
+            {{ .Desc }}
+            {{ if .When }}<span class="when"><b>When to set it:</b> {{ .When }}</span>{{ end }}
+          </td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+  </div>
+  {{ end }}
+</section>
+
+<section class="page" id="api">
+  <h1>API routes</h1>
+  <p class="lede">
+    Every address the server answers. To connect an app, start with
+    <a href="#choose">Choose a method</a> instead.
+  </p>
+  <dl class="legend">
+    <div><dt>Public</dt><dd>anyone</dd></div>
+    <div><dt>Session</dt><dd>a signed-in person</dd></div>
+    <div><dt>Client</dt><dd>a registered app</dd></div>
+    <div><dt>Admin</dt><dd>a signed-in administrator</dd></div>
+    <div><dt>Spec</dt><dd>an app checking a CAS ticket</dd></div>
+  </dl>
+
+  {{ range .APIGroups }}
+  <h3 id="api-{{ slug .Title }}">{{ .Title }}</h3>
+  {{ if .Intro }}<p>{{ .Intro }}</p>{{ end }}
+  <div class="table">
+    <table class="routes">
+      <tbody>
+        {{ range .Items }}
+        <tr id="route-{{ lower .Method }}-{{ slug .Path }}">
+          <td><span class="method {{ lower .Method }}">{{ .Method }}</span></td>
+          <td><code>{{ .Path }}</code><span class="route-desc">{{ .Desc }}</span></td>
+          <td><span class="tag">{{ .Access }}</span></td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+  </div>
+  {{ end }}
+
+  <h3 id="api-example">Example: call the admin API</h3>
+  <p>The admin API uses your browser session, so a script needs the two
+  cookies of a signed-in administrator (<code>iam_session</code> and
+  <code>iam_csrf</code>). For everyday work, use the
+  <a href="/account/admin/">admin console</a>.</p>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>curl -X POST https://auth.example.com/admin/v1/clients \
+  -H "Origin: https://auth.example.com" \
+  -H "X-CSRF-Token: $CSRF" \
+  -H "Content-Type: application/json" \
+  --cookie "iam_session=$SESSION; iam_csrf=$CSRF" \
+  -d '{
+    "id": "my-app",
+    "name": "My app",
+    "redirect_uris": ["https://app.example.com/callback"],
+    "is_public": true
+  }'</code></pre></figure>
+</section>
+
+<section class="page" id="security">
+  <h1>Security defaults</h1>
+  <p class="lede">What protects your server without any setup.</p>
+
+  <h3 id="security-passwords">Passwords and sessions</h3>
+  <ul>
+    <li>Passwords are hashed with Argon2id.</li>
+    <li>Five wrong passwords in a row lock password sign-in for 15
+    minutes.</li>
+    <li>Session cookies are signed (HMAC-SHA256) and set
+    <code>HttpOnly</code> and <code>SameSite=Lax</code>. With an https
+    <code>BASE_URL</code> they are also <code>Secure</code>.</li>
+  </ul>
+
+  <h3 id="security-rate-limits">Rate limits</h3>
+  <ul>
+    <li>Signing in, entering a code, signing up, and resetting or changing a
+    password: 5 attempts per minute, per IP address, for each of them.</li>
+    <li>The token endpoint: 20 requests per minute per client.</li>
+  </ul>
+  <p>Behind a proxy, set
+  <a href="#env-trusted-proxies"><code>TRUSTED_PROXIES</code></a>. Otherwise
+  every visitor seems to have the same address and shares one limit.</p>
+
+  <h3 id="security-headers">Response headers</h3>
+  <div class="table">
+    <table>
+      <tbody>
+        <tr><td><code>Content-Security-Policy</code></td><td>Loads scripts and styles only from this server.</td></tr>
+        <tr><td><code>Strict-Transport-Security</code></td><td>Keeps browsers on HTTPS for one year, including subdomains of this host. Sent only when <code>BASE_URL</code> is https.</td></tr>
+        <tr><td><code>X-Frame-Options: DENY</code></td><td>Stops other sites from showing this one in a frame.</td></tr>
+        <tr><td><code>X-Content-Type-Options</code></td><td>Stops browsers from guessing file types.</td></tr>
+        <tr><td><code>Referrer-Policy</code></td><td>Sends other sites only the host, not the full address.</td></tr>
+        <tr><td><code>Permissions-Policy</code></td><td>Turns off browser features the server doesn't use.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="security-report">Report a vulnerability</h3>
+  <p>Don't open a public issue. Follow <code>SECURITY.md</code> in the
+  repository to report it privately.</p>
+</section>
+
+<section class="page" id="csrf">
+  <h1>CSRF protection</h1>
+  <p class="lede">
+    Cross-site request forgery is when another website makes your browser send
+    a request with your cookies. You need this page only if you call LusoIAM
+    from your own code.
+  </p>
+
+  <h3 id="csrf-how">How it works</h3>
+  <p>The server sets a random token in a cookie named <code>iam_csrf</code>.
+  Every POST, PUT, PATCH and DELETE must send the same token again, in one of
+  these places:</p>
+  <ul>
+    <li>the <code>X-CSRF-Token</code> header;</li>
+    <li>a form field named <code>_csrf</code>.</li>
+  </ul>
+  <p>Without it, the server answers 403. The admin API also checks that the
+  <code>Origin</code> or <code>Referer</code> header matches
+  <code>BASE_URL</code>.</p>
+
+  <h3 id="csrf-exempt">Routes that don't need it</h3>
+  <ul>
+    <li><code>/oauth2/token</code>, <code>/oauth2/userinfo</code>,
+    <code>/oauth2/introspect</code> and <code>/oauth2/revoke</code>: apps call
+    these with their own credentials, not with cookies.</li>
+    <li><code>/proxy/verify</code>, <code>/healthz</code> and
+    <code>/readyz</code>: they change nothing.</li>
+  </ul>
+
+  <h3 id="csrf-example">Example</h3>
+  <figure class="code"><figcaption>JavaScript, on a page of the same host</figcaption><pre><code>const token = document.cookie
+  .split('; ')
+  .find(c => c.startsWith('iam_csrf='))
+  ?.split('=')[1]
+
+await fetch('/admin/v1/users', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+  body: JSON.stringify({ email: 'new@example.com' }),
+})</code></pre></figure>
+</section>
+
+<section class="page" id="glossary">
+  <h1>Words explained</h1>
+  <p class="lede">The terms you meet in these docs and in the settings of your
+  apps.</p>
+  <dl class="glossary">
+    <dt id="word-sso">Single sign-on (SSO)</dt>
+    <dd>Sign in once, and use many apps without signing in again.</dd>
+    <dt id="word-mfa">Two-factor, MFA, 2FA</dt>
+    <dd>Proving who you are in two ways, such as a password and your
+    phone.</dd>
+    <dt id="word-passkey">Passkey</dt>
+    <dd>A sign-in key kept on your device and unlocked with your fingerprint,
+    face or PIN. It replaces the password. The technical names are WebAuthn
+    and FIDO2.</dd>
+    <dt id="word-totp">TOTP</dt>
+    <dd>The 6-digit code in an authenticator app that changes every 30
+    seconds.</dd>
+    <dt id="word-oidc">OpenID Connect (OIDC)</dt>
+    <dd>The modern standard that lets an app ask LusoIAM who you are. It is
+    built on OAuth 2.0.</dd>
+    <dt id="word-cas">CAS</dt>
+    <dd>An older standard with the same purpose.</dd>
+    <dt id="word-client">Client</dt>
+    <dd>In OpenID Connect, an app that is registered with LusoIAM.</dd>
+    <dt id="word-redirect">Redirect URI</dt>
+    <dd>The address in the app where people return after they sign in. Also
+    called a callback URL.</dd>
+    <dt id="word-pkce">PKCE</dt>
+    <dd>A check that stops anyone else from using a sign-in code meant for
+    your app.</dd>
+    <dt id="word-token">Token</dt>
+    <dd>A short-lived pass that an app receives after sign-in. A refresh token
+    gets a new one without asking the person again.</dd>
+    <dt id="word-federation">Federation, upstream provider</dt>
+    <dd>Letting another service, such as Google, confirm who someone is.</dd>
+    <dt id="word-forward-auth">Forward auth</dt>
+    <dd>A reverse proxy that asks LusoIAM about each request before it reaches
+    the app.</dd>
+    <dt id="word-session">Session</dt>
+    <dd>The time you stay signed in on one browser.</dd>
+  </dl>
+</section>
+{{ end }}

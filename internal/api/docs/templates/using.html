@@ -1,0 +1,187 @@
+{{ define "using" }}
+<section class="page" id="sign-in">
+  <h1>Sign in</h1>
+  <p class="lede">
+    You have one LusoIAM account. It signs you in to every app that uses it.
+  </p>
+  <ol class="steps">
+    <li>
+      <h4>Open the app you want</h4>
+      <p>The app sends you to the LusoIAM sign-in page. You can also open
+      <a href="/">your LusoIAM address</a> directly.</p>
+    </li>
+    <li>
+      <h4>Choose how to sign in</h4>
+      <p>You see only the ways your server allows:</p>
+      <ul>
+        <li><b>Sign in with a passkey.</b> Your phone or computer asks for your
+        fingerprint, face or PIN. There is no password to type.</li>
+        <li><b>Email and password.</b></li>
+        <li><b>Google, GitHub or another provider.</b> You use the account you
+        already have there.</li>
+      </ul>
+    </li>
+    <li>
+      <h4>Confirm it's you, if asked</h4>
+      <p>If two-factor is on, enter the 6-digit code from your authenticator
+      app, or use your passkey or security key. If you signed in with a
+      passkey, you skip this step.</p>
+    </li>
+    <li>
+      <h4>Go back to the app</h4>
+      <p>This happens on its own. Other apps then sign you in without asking
+      for your password again, until your session ends.</p>
+    </li>
+  </ol>
+
+  <h3 id="sign-in-create-account">Create an account</h3>
+  <p>If the sign-in page shows <b>Create account</b>, fill in the form, then
+  open the link in the email you receive. If the page does not show it, your
+  administrator creates accounts. Ask them for one.</p>
+
+  <p class="next-step">Next: <a href="#two-factor">protect your account with a
+  passkey</a>.</p>
+</section>
+
+<section class="page" id="your-account">
+  <h1>Your account page</h1>
+  <p class="lede">
+    See your details, change your password, and check where you are signed in.
+    <a href="/account/">Open your account page</a>.
+  </p>
+
+  <h3 id="your-account-password">Change your password</h3>
+  <ol>
+    <li>Open <a href="/account/security">Security</a>.</li>
+    <li>Enter your current password, then the new one twice.</li>
+    <li>Save. You are signed out on every other device.</li>
+  </ol>
+  <p>If you sign in only through Google, GitHub or another provider, there is
+  no LusoIAM password to change. Change it with that provider.</p>
+
+  <h3 id="your-account-devices">Sign out another device</h3>
+  <ol>
+    <li>Open <a href="/account/devices">Devices</a>. You see every browser
+    where you are signed in.</li>
+    <li>Choose <b>Sign out</b> next to one device, or <b>Sign out of all other
+    devices</b>.</li>
+  </ol>
+  <div class="callout warn">
+    <p><b>You don't recognize a device?</b> Sign it out, then change your
+    password straight away.</p>
+  </div>
+
+  <h3 id="your-account-details">Change your name or email</h3>
+  <p>Ask your administrator. You can't change these yourself yet.</p>
+
+  <h3 id="your-account-sign-out">Sign out</h3>
+  <p>Choose <b>Sign out</b> on your account page. This ends your LusoIAM
+  session in this browser. An app that is already open can stay signed in, so
+  on a shared computer sign out of each app too.</p>
+</section>
+
+<section class="page" id="two-factor">
+  <h1>Two-factor and passkeys</h1>
+  <p class="lede">
+    A second step means a stolen password is not enough to get into your
+    account. <a href="/mfa/enroll">Open your security settings</a> to set it
+    up.
+  </p>
+
+  <h3 id="two-factor-which">Which one should I use?</h3>
+  <div class="table">
+    <table>
+      <thead><tr><th>Method</th><th>Good to know</th></tr></thead>
+      <tbody>
+        <tr><td><b>Passkey</b> (recommended)</td><td>Uses your fingerprint, face or PIN. It can replace your password completely, and it does not work on fake sign-in pages.</td></tr>
+        <tr><td><b>Authenticator app</b></td><td>Shows a new 6-digit code every 30 seconds. Works with any common authenticator app.</td></tr>
+        <tr><td><b>Security key</b></td><td>A small USB or NFC key you plug in or tap.</td></tr>
+        <tr><td><b>Backup codes</b></td><td>Ten codes for emergencies. Each code works once.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="two-factor-passkey">Add a passkey or security key</h3>
+  <ol>
+    <li>Open <a href="/mfa/enroll">your security settings</a>.</li>
+    <li>Choose <b>Add security key or passkey</b>.</li>
+    <li>Follow the prompt from your browser.</li>
+  </ol>
+  <p>When the list says <b>signs in without a password</b>, you can use that
+  passkey on the sign-in page by itself. Without that text, it works as a
+  second step after your password.</p>
+
+  <h3 id="two-factor-app">Add an authenticator app</h3>
+  <ol>
+    <li>Open <a href="/mfa/enroll">your security settings</a> and choose
+    <b>Add authenticator app</b>.</li>
+    <li>Scan the QR code with the app.</li>
+    <li>Type the 6-digit code the app shows.</li>
+  </ol>
+
+  <h3 id="two-factor-backup">Save your backup codes</h3>
+  <ol>
+    <li>In <a href="/mfa/enroll">your security settings</a>, choose
+    <b>Generate backup codes</b>.</li>
+    <li>Copy them to a safe place that is not your phone. They are shown only
+    once.</li>
+  </ol>
+  <div class="callout tip">
+    <p><b>Do this today.</b> If you lose your phone, a backup code is the way
+    to get back in without asking your administrator.</p>
+  </div>
+</section>
+
+<section class="page" id="sign-in-help">
+  <h1>Problems signing in</h1>
+  <p class="lede">Find what you see on the screen.</p>
+
+  <h3 id="help-forgot">I forgot my password</h3>
+  <p>Choose <b>Forgot password?</b> on the sign-in page and enter your email.
+  Open the link in the email within 30 minutes. If no email arrives, check
+  your spam folder, then ask your administrator: they can set a new password
+  for you.</p>
+
+  <h3 id="help-lost-phone">I lost my phone or security key</h3>
+  <ol>
+    <li>Sign in with your password.</li>
+    <li>Choose <b>Lost your device? Use a backup code</b> and enter one of
+    your codes.</li>
+    <li>Open <a href="/mfa/enroll">your security settings</a>, remove the lost
+    device, and add the new one.</li>
+  </ol>
+  <p>If you have no backup codes, ask your administrator to remove your
+  two-factor methods. Then sign in and set them up again.</p>
+
+  <h3 id="help-locked">"Account temporarily locked"</h3>
+  <p>There were five wrong passwords in a row. Wait 15 minutes, then try
+  again. A passkey still works during this time.</p>
+
+  <h3 id="help-disabled">"Your account has been disabled"</h3>
+  <p>An administrator turned the account off. Only an administrator can turn
+  it on again.</p>
+
+  <h3 id="help-code">"That code didn't match" or "Invalid code"</h3>
+  <p>Wait for the next code and type it before it changes. If it keeps
+  failing, turn on automatic date and time on your phone. The codes depend on
+  the clock.</p>
+
+  <h3 id="help-too-many">"Too Many Requests"</h3>
+  <p>There were too many attempts from your network. Wait one minute, then try
+  again.</p>
+
+  <h3 id="help-passkey">The passkey button is missing or fails</h3>
+  <p>Use your email and password this time. Then check that:</p>
+  <ul>
+    <li>your browser is up to date;</li>
+    <li>you are on the device that holds the passkey, or your passkeys sync to
+    it;</li>
+    <li>the passkey is still in <a href="/mfa/enroll">your security
+    settings</a>.</li>
+  </ul>
+
+  <h3 id="help-not-registered">"This application is not registered"</h3>
+  <p>Your account is fine. The app is not set up on this server yet. Tell the
+  person who runs the app or the server.</p>
+</section>
+{{ end }}

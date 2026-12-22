@@ -1,0 +1,220 @@
+{{ define "connect" }}
+<section class="page" id="choose">
+  <h1>Choose a method</h1>
+  <p class="lede">
+    Three ways to let an app use LusoIAM. Take the first row that fits your
+    app.
+  </p>
+  <div class="table">
+    <table>
+      <thead><tr><th>Your app</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td>Has a setting called OpenID Connect, OIDC, OAuth or SSO, or you are writing it yourself</td><td><a href="#oidc">OpenID Connect</a></td></tr>
+        <tr><td>Has a setting called CAS</td><td><a href="#cas">CAS</a></td></tr>
+        <tr><td>Has no sign-in of its own, or you can't change it</td><td><a href="#forward-auth">Behind a reverse proxy</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>If an app supports both OpenID Connect and CAS, choose OpenID
+  Connect.</p>
+
+  <h3 id="choose-before">Before you start</h3>
+  <ul>
+    <li>LusoIAM is <a href="#production">installed</a> and you can sign in as
+    an administrator.</li>
+    <li>You know the address of your app, for example
+    <code>https://app.example.com</code>.</li>
+  </ul>
+  <p>The examples use <code>https://auth.example.com</code> for LusoIAM.
+  Replace it with your own <code>BASE_URL</code>.</p>
+</section>
+
+<section class="page" id="oidc">
+  <h1>OpenID Connect</h1>
+  <p class="lede">
+    The standard way for a modern app to sign people in. It is built on OAuth
+    2.0.
+  </p>
+
+  <h3 id="oidc-register">1. Register the app</h3>
+  <ol>
+    <li>In the <a href="/account/admin/clients">admin console</a>, open
+    <b>OIDC clients</b> and register a new client.</li>
+    <li>Choose a <b>Client ID</b>, for example <code>my-app</code>.</li>
+    <li>Add the <b>Redirect URI</b>. Your app's documentation tells you which
+    one. It must match exactly.</li>
+    <li>Turn on <b>Public client</b> only for an app that runs in the browser
+    or on a phone, because it can't keep a secret.</li>
+    <li>Copy the client secret. It is shown only once. A public client has
+    none.</li>
+  </ol>
+
+  <h3 id="oidc-configure">2. Fill in the app's settings</h3>
+  <div class="table">
+    <table>
+      <thead><tr><th>The app asks for</th><th>Enter</th></tr></thead>
+      <tbody>
+        <tr><td>Issuer, provider URL or authority</td><td><code>https://auth.example.com</code></td></tr>
+        <tr><td>Discovery URL</td><td><code>https://auth.example.com/.well-known/openid-configuration</code></td></tr>
+        <tr><td>Client ID and secret</td><td>The values from step 1</td></tr>
+        <tr><td>Scopes</td><td><code>openid profile email</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Some apps don't read the discovery URL and ask for each address:</p>
+  <div class="table">
+    <table>
+      <tbody>
+        <tr><td>Authorization</td><td><code>https://auth.example.com/oauth2/authorize</code></td></tr>
+        <tr><td>Token</td><td><code>https://auth.example.com/oauth2/token</code></td></tr>
+        <tr><td>User info</td><td><code>https://auth.example.com/oauth2/userinfo</code></td></tr>
+        <tr><td>Keys (JWKS)</td><td><code>https://auth.example.com/.well-known/jwks.json</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="oidc-test">3. Try it</h3>
+  <p>Open the app and sign in. If you see an error about the redirect, compare
+  the redirect URI in the app with the one you registered, letter by
+  letter.</p>
+
+  <h3 id="oidc-flow">For developers: what happens</h3>
+  <ol>
+    <li>Your app creates a random <code>code_verifier</code> and its SHA-256
+    <code>code_challenge</code> (PKCE, method <code>S256</code>).</li>
+    <li>It sends the browser to <code>/oauth2/authorize</code> with the
+    challenge.</li>
+    <li>The person signs in. LusoIAM sends the browser back with a one-time
+    code.</li>
+    <li>Your app exchanges the code and the verifier for an
+    <code>id_token</code> and an <code>access_token</code>.</li>
+  </ol>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>curl -X POST https://auth.example.com/oauth2/token \
+  -d grant_type=authorization_code \
+  -d code=$CODE \
+  -d redirect_uri=https://app.example.com/callback \
+  -d client_id=my-app \
+  -d code_verifier=$VERIFIER</code></pre></figure>
+  <p>A client with a secret also authenticates this request, with HTTP Basic
+  or a <code>client_secret</code> field. PKCE is always required for public
+  clients, and on by default for the others.</p>
+  <p>To get a refresh token, ask for the <code>offline_access</code> scope.
+  The client must also allow that scope: add it when you register the
+  client.</p>
+  <p><b>Client Credentials</b>, for one server talking to another, is also
+  supported. The Implicit and Password flows are not.</p>
+</section>
+
+<section class="page" id="cas">
+  <h1>CAS</h1>
+  <p class="lede">
+    CAS is an older sign-in standard that many existing apps support. LusoIAM
+    accepts CAS 1.0, 2.0 and 3.0.
+  </p>
+
+  <h3 id="cas-register">1. Register the app</h3>
+  <ol>
+    <li>In the <a href="/account/admin/cas-services">admin console</a>, open
+    <b>CAS services</b> and choose <b>Register service</b>.</li>
+    <li>Enter a name and the address of the app as the <b>Service URL
+    pattern</b>.</li>
+  </ol>
+  <div class="table">
+    <table>
+      <thead><tr><th>Pattern</th><th>Allows</th></tr></thead>
+      <tbody>
+        <tr><td><code>https://wiki.example.com/</code></td><td>Every page on that host</td></tr>
+        <tr><td><code>https://example.com/wiki/</code></td><td>Only pages under <code>/wiki/</code></td></tr>
+        <tr><td><code>https://%.example.com/%</code></td><td>Every subdomain of <code>example.com</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout note">
+    <p>The pattern is the start of the address, so you don't need anything at
+    the end. The wildcard is <code>%</code>, not <code>*</code>. A pattern
+    that contains <code>%</code> or <code>_</code> is used exactly as you
+    typed it.</p>
+  </div>
+
+  <h3 id="cas-configure">2. Fill in the app's settings</h3>
+  <div class="table">
+    <table>
+      <thead><tr><th>The app asks for</th><th>Enter</th></tr></thead>
+      <tbody>
+        <tr><td>CAS server URL</td><td><code>https://auth.example.com/cas</code></td></tr>
+        <tr><td>Login URL</td><td><code>https://auth.example.com/cas/login</code></td></tr>
+        <tr><td>Logout URL</td><td><code>https://auth.example.com/cas/logout</code></td></tr>
+        <tr><td>Validation URL, CAS 3.0</td><td><code>https://auth.example.com/cas/p3/serviceValidate</code></td></tr>
+        <tr><td>Validation URL, CAS 2.0</td><td><code>https://auth.example.com/cas/serviceValidate</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="cas-attributes">Choose what the app learns about a person</h3>
+  <p><b>Released attributes</b> limits it. The names are <code>email</code>,
+  <code>username</code>, <code>displayName</code>, <code>firstName</code> and
+  <code>lastName</code>. If the list is empty, the app gets all of them.</p>
+
+  <h3 id="cas-flow">For developers: what happens</h3>
+  <ol>
+    <li>The app sends the browser to
+    <code>/cas/login?service=&lt;app address&gt;</code>.</li>
+    <li>The person signs in, with a LusoIAM account or a provider such as
+    Google.</li>
+    <li>LusoIAM sends the browser back with a ticket. It works once, for 60
+    seconds.</li>
+    <li>The app checks the ticket at the validation URL and receives the
+    person as XML.</li>
+  </ol>
+</section>
+
+<section class="page" id="forward-auth">
+  <h1>Behind a reverse proxy</h1>
+  <p class="lede">
+    Protect an app that knows nothing about LusoIAM. Your proxy asks LusoIAM
+    about every request and lets only signed-in people through.
+  </p>
+
+  <h3 id="forward-auth-settings">1. Allow the app's domain</h3>
+  <p>LusoIAM and the app must share a parent domain, such as
+  <code>auth.example.com</code> and <code>app.example.com</code>. Set these
+  and restart the server:</p>
+  <figure class="code"><figcaption>.env</figcaption><pre><code>SESSION_COOKIE_DOMAIN=.example.com
+PROXY_ALLOWED_CALLBACK_ORIGINS=https://app.example.com</code></pre></figure>
+  <p>Separate several apps with commas. If an app is missing from the list,
+  people see a bare 401 error instead of the sign-in page.</p>
+
+  <h3 id="forward-auth-proxy">2. Configure the proxy</h3>
+  <p>With Caddy, where <code>iam:8080</code> is LusoIAM and
+  <code>backend:3000</code> is your app:</p>
+  <figure class="code"><figcaption>Caddyfile</figcaption><pre><code>app.example.com {
+    forward_auth iam:8080 {
+        uri /proxy/verify
+        copy_headers X-Auth-User X-Auth-Email X-Auth-Groups
+    }
+    reverse_proxy backend:3000
+}</code></pre></figure>
+  <p>With Traefik, use the <code>ForwardAuth</code> middleware with the
+  address <code>http://iam:8080/proxy/verify</code>.</p>
+
+  <h3 id="forward-auth-headers">3. Read who is signed in</h3>
+  <div class="table">
+    <table>
+      <thead><tr><th>Header</th><th>Contains</th></tr></thead>
+      <tbody>
+        <tr><td><code>X-Auth-User</code></td><td>The username, or the email if there is no username</td></tr>
+        <tr><td><code>X-Auth-Email</code></td><td>The email</td></tr>
+        <tr><td><code>X-Auth-Name</code></td><td>The display name</td></tr>
+        <tr><td><code>X-Auth-Username</code></td><td>The username, or empty</td></tr>
+        <tr><td><code>X-Auth-Sub</code></td><td>An id that never changes</td></tr>
+        <tr><td><code>X-Auth-Groups</code></td><td><code>admin</code> for administrators, otherwise empty</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout danger">
+    <p><b>Make sure nobody can reach the app without the proxy.</b> Anyone who
+    can reach it directly can send these headers and pretend to be someone
+    else.</p>
+  </div>
+</section>
+{{ end }}
