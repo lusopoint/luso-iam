@@ -5,7 +5,7 @@ type Access string
 const (
 	AccessPublic  Access = "Public"  // no authentication
 	AccessSession Access = "Session" // a signed-in end-user session
-	AccessAdmin   Access = "Admin"   // an admin session or the admin scope
+	AccessAdmin   Access = "Admin"   // a signed-in admin
 	AccessClient  Access = "Client"  // an OAuth2 client (secret or bearer token)
 	AccessSpec    Access = "Spec"    // a protocol-defined validation endpoint
 )
@@ -58,6 +58,7 @@ type System struct {
 }
 
 type Content struct {
+	Nav       []NavGroup
 	Guides    []Guide
 	APIGroups []EndpointGroup
 	EnvGroups []EnvGroup
@@ -66,6 +67,7 @@ type Content struct {
 
 func Build() Content {
 	return Content{
+		Nav:       navGroups(),
 		Guides:    guides(),
 		APIGroups: apiGroups(),
 		EnvGroups: envGroups(),
@@ -79,9 +81,9 @@ func guides() []Guide {
 			Title: "Local development",
 			Intro: "Postgres runs in Docker. The server runs on your machine. The make targets drive the whole loop.",
 			Prereqs: []string{
-				"Go 1.26 or later",
-				"Node 22 or later (only to build the web UI)",
-				"Docker (it provides PostgreSQL 16 or later)",
+				"Go 1.27 or later",
+				"Node 26 or later (only to build the web UI)",
+				"Docker (it runs PostgreSQL 18 for you)",
 			},
 			Steps: []SetupStep{
 				{
@@ -126,10 +128,11 @@ func guides() []Guide {
 		},
 		{
 			Title: "Production (Docker Compose)",
-			Intro: "Everything runs in Docker on your server: PostgreSQL and the single LusoIAM binary. Terminate TLS in front of the server.",
+			Intro: "Everything runs in Docker on your server: PostgreSQL and LusoIAM. Something in front of it (a reverse proxy or a tunnel) provides HTTPS.",
 			Prereqs: []string{
-				"Docker on the host",
-				"A domain and TLS in front (a reverse proxy or a tunnel)",
+				"A server with Docker and Docker Compose",
+				"A copy of the LusoIAM repository on that server",
+				"A domain name, and HTTPS in front (a reverse proxy or a tunnel)",
 				"A backup plan for two things: the pgdata volume and signing/signing.pem",
 			},
 			Steps: []SetupStep{
@@ -145,7 +148,7 @@ func guides() []Guide {
 				},
 				{
 					Title: "Put the server behind TLS",
-					Body:  "The server speaks HTTP. Terminate HTTPS in front. Use a reverse proxy (Caddy is the documented companion; Traefik also works) or a tunnel (for example, Cloudflare) that points at the container's HTTP port. Set BASE_URL to the public https URL. BASE_URL must match what the proxy serves. If Cloudflare is in front, turn off Rocket Loader and Email Obfuscation for the LusoIAM hostname. A Configuration Rule scoped to that hostname is enough. Both inject scripts without the page's CSP nonce. The browser blocks them, and the passkey buttons stop working.",
+					Body:  "The server speaks HTTP. Terminate HTTPS in front. Use a reverse proxy (Caddy is the documented companion; Traefik also works) or a tunnel (for example, Cloudflare) that points at port 32773 on the host, which the Compose file publishes. Set BASE_URL to the public https URL. BASE_URL must match what the proxy serves. If Cloudflare is in front, turn off Rocket Loader and Email Obfuscation for the LusoIAM hostname. A Configuration Rule scoped to that hostname is enough. Both inject scripts without the page's CSP nonce. The browser blocks them, and the passkey buttons stop working.",
 				},
 				{
 					Title: "Start the stack",
@@ -153,13 +156,8 @@ func guides() []Guide {
 					Code:  "docker compose up -d --build",
 				},
 				{
-					Title: "Harden the deployment",
-					Body:  "Sign in. Then enroll a second factor at /mfa/enroll. Set SIGNUP_ENABLED=false to keep registration closed. Set SESSION_COOKIE_DOMAIN and PROXY_ALLOWED_CALLBACK_ORIGINS if you use the reverse-proxy companion across subdomains.",
-				},
-				{
-					Title: "Operate the server",
-					Body:  "Update the server by a rebuild. Follow the logs with the compose logs command.",
-					Code:  "docker compose up -d --build   # update\ndocker compose logs -f iam     # logs",
+					Title: "Sign in and lock it down",
+					Body:  "Open your BASE_URL and sign in with the admin account. Add a second factor at /mfa/enroll and change the admin password. The env template sets SIGNUP_ENABLED=true: change it to false unless anyone may register. Set SESSION_COOKIE_DOMAIN and PROXY_ALLOWED_CALLBACK_ORIGINS if you use the reverse-proxy companion across subdomains.",
 				},
 			},
 		},
@@ -174,7 +172,6 @@ func apiGroups() []EndpointGroup {
 			Items: []Endpoint{
 				{"GET", "/healthz", AccessPublic, "Liveness. Returns 200 whenever the process is up."},
 				{"GET", "/readyz", AccessPublic, "Readiness. Returns 200 only when the database is reachable."},
-				{"GET", "/metrics", AccessPublic, "Prometheus metrics."},
 				{"GET", "/.well-known/openid-configuration", AccessPublic, "OIDC discovery document."},
 				{"GET", "/.well-known/jwks.json", AccessPublic, "JSON Web Key Set: the public keys that verify tokens."},
 			},
@@ -200,7 +197,7 @@ func apiGroups() []EndpointGroup {
 				{"POST", "/cas/login", AccessPublic, "Credential submission for CAS login."},
 				{"POST", "/cas/login/passkey/begin", AccessPublic, "Starts a passkey sign-in without a password. Returns WebAuthn options that require user verification (fingerprint, face, or PIN)."},
 				{"POST", "/cas/login/passkey/finish", AccessPublic, "Completes a passkey sign-in. Takes the login page's service, next, and rd as query parameters. The session counts as MFA (acr 1; amr mfa plus hwk for a device-bound key or swk for a synced one), so no second step follows. Each challenge signs in once. A temporary password lockout does not block it; a locked or disabled account does."},
-				{"GET", "/cas/logout", AccessSession, "Ends the session (single logout)."},
+				{"GET", "/cas/logout", AccessSession, "Ends the session (single logout). Then redirects to service= (or url=) when it is a registered CAS service or an allowed proxy origin, otherwise to /cas/login."},
 				{"GET", "/cas/validate", AccessSpec, "CAS 1.0 ticket validation (plain text)."},
 				{"GET", "/cas/serviceValidate", AccessSpec, "CAS 2.0 ticket validation."},
 				{"GET", "/cas/p3/serviceValidate", AccessSpec, "CAS 3.0 ticket validation (adds released attributes)."},
@@ -212,7 +209,7 @@ func apiGroups() []EndpointGroup {
 			Title: "Reverse-proxy companion",
 			Intro: "The forward-auth endpoint for Caddy (primary) and Traefik.",
 			Items: []Endpoint{
-				{"GET", "/proxy/verify", AccessSession, "Returns 200 with X-Auth-User, X-Auth-Email, and X-Auth-Groups on success. Returns 401 with a Location header to login on failure. Accepts a session cookie or a bearer token. A locked, disabled or deleted account is rejected even with a still-valid session or token."},
+				{"GET", "/proxy/verify", AccessSession, "Returns 200 with X-Auth-User, X-Auth-Email, X-Auth-Groups, X-Auth-Sub, X-Auth-Username, and X-Auth-Name on success. Returns 401 on failure, with a Location header to sign-in when the app is listed in PROXY_ALLOWED_CALLBACK_ORIGINS. Accepts a session cookie or a bearer token. A locked, disabled or deleted account is rejected even with a still-valid session or token."},
 			},
 		},
 		{
@@ -264,16 +261,16 @@ func apiGroups() []EndpointGroup {
 		},
 		{
 			Title: "Admin API",
-			Intro: "The management REST API under /admin/v1. It requires an admin session or a machine-to-machine client with the admin scope. The React admin UI is served at /account/admin.",
+			Intro: "The management REST API under /admin/v1. It accepts a signed-in admin only: an access token does not work here. A request that changes something must also come from the BASE_URL origin and carry the CSRF token. The admin console at /account/admin uses this API.",
 			Items: []Endpoint{
 				{"GET", "/account/admin", AccessAdmin, "Admin console, part of the /account single-page application."},
 				{"GET", "/admin/v1/me", AccessAdmin, "The current admin identity."},
 				{"GET", "/admin/v1/users", AccessAdmin, "Lists users."},
 				{"POST", "/admin/v1/users", AccessAdmin, "Creates a user."},
 				{"GET", "/admin/v1/users/{id}", AccessAdmin, "Gets a user."},
-				{"PATCH", "/admin/v1/users/{id}", AccessAdmin, "Updates a user. Setting a status other than active also revokes their sessions and OIDC refresh tokens, in the same transaction."},
+				{"PATCH", "/admin/v1/users/{id}", AccessAdmin, "Updates a user. status is active, locked or disabled (anything else is 400 invalid_status); an admin can't lock or disable their own account. Setting a status other than active also revokes their sessions and OIDC refresh tokens, in the same transaction."},
 				{"DELETE", "/admin/v1/users/{id}", AccessAdmin, "Soft-deletes a user and revokes their sessions and OIDC refresh tokens, in the same transaction."},
-				{"POST", "/admin/v1/users/{id}/lock", AccessAdmin, "Locks a user and revokes their sessions and OIDC refresh tokens."},
+				{"POST", "/admin/v1/users/{id}/lock", AccessAdmin, "Locks a user (status locked) and revokes their sessions and OIDC refresh tokens."},
 				{"POST", "/admin/v1/users/{id}/unlock", AccessAdmin, "Unlocks a user."},
 				{"POST", "/admin/v1/users/{id}/password", AccessAdmin, "Sets or force-resets a user's password, and revokes their sessions and OIDC refresh tokens. Answers 500 sessions_not_revoked if that sign-out fails; send it again to retry."},
 				{"POST", "/admin/v1/users/{id}/revoke-all", AccessAdmin, "Revokes all of a user's sessions and OIDC refresh tokens."},
@@ -286,20 +283,14 @@ func apiGroups() []EndpointGroup {
 				{"GET", "/admin/v1/clients", AccessAdmin, "Lists OIDC/OAuth2 clients."},
 				{"POST", "/admin/v1/clients", AccessAdmin, "Registers a client."},
 				{"GET", "/admin/v1/clients/{id}", AccessAdmin, "Gets a client."},
-				{"PATCH", "/admin/v1/clients/{id}", AccessAdmin, "Updates a client (this includes require_allowlist)."},
+				{"PATCH", "/admin/v1/clients/{id}", AccessAdmin, "Updates a client."},
 				{"DELETE", "/admin/v1/clients/{id}", AccessAdmin, "Deletes a client."},
 				{"POST", "/admin/v1/clients/{id}/rotate", AccessAdmin, "Rotates a client secret."},
-				{"GET", "/admin/v1/clients/{id}/allowlist", AccessAdmin, "Lists a client's email allow-list."},
-				{"POST", "/admin/v1/clients/{id}/allowlist", AccessAdmin, "Adds emails to a client's allow-list."},
-				{"DELETE", "/admin/v1/clients/{id}/allowlist", AccessAdmin, "Removes emails from a client's allow-list."},
 				{"GET", "/admin/v1/cas-services", AccessAdmin, "Lists CAS services."},
-				{"POST", "/admin/v1/cas-services", AccessAdmin, "Registers a CAS service."},
+				{"POST", "/admin/v1/cas-services", AccessAdmin, "Registers a CAS service. service_url_pattern is a prefix: https://app.example.com allows every path (and port) on that host, and no other host. A value that contains % or _ is used exactly as written, so end it with % yourself. For several hosts use % as the wildcard, for example https://%.example.com/%; in the host it never matches past the end of the host."},
 				{"GET", "/admin/v1/cas-services/{id}", AccessAdmin, "Gets a CAS service."},
-				{"PATCH", "/admin/v1/cas-services/{id}", AccessAdmin, "Updates a CAS service (this includes require_allowlist)."},
+				{"PATCH", "/admin/v1/cas-services/{id}", AccessAdmin, "Updates a CAS service."},
 				{"DELETE", "/admin/v1/cas-services/{id}", AccessAdmin, "Deletes a CAS service."},
-				{"GET", "/admin/v1/cas-services/{id}/allowlist", AccessAdmin, "Lists a CAS service's email allow-list."},
-				{"POST", "/admin/v1/cas-services/{id}/allowlist", AccessAdmin, "Adds emails to a CAS service's allow-list."},
-				{"DELETE", "/admin/v1/cas-services/{id}/allowlist", AccessAdmin, "Removes emails from a CAS service's allow-list."},
 				{"GET", "/admin/v1/federation/providers", AccessAdmin, "Lists the configured upstream providers."},
 				{"GET", "/admin/v1/audit", AccessAdmin, "Searches the audit log."},
 				{"GET", "/admin/v1/keys", AccessAdmin, "Views the active signing keys (JWKS)."},
@@ -319,11 +310,11 @@ func envGroups() []EnvGroup {
 	return []EnvGroup{
 		{
 			Title: "Core",
-			Intro: "The four variables every deployment needs, plus a few switches. Set BASE_URL and SESSION_SECRET in every environment.",
+			Intro: "The basics. Set BASE_URL and SESSION_SECRET in every environment.",
 			Vars: []EnvVar{
 				{Name: "BASE_URL", Default: "http://localhost:8080", Required: true, Desc: "The externally reachable URL of this server. It is used in OIDC discovery, CAS redirects, and email links.", When: "Always set it. In production, set it to the exact https URL that users type. A https value also turns on secure cookies and sets the passkey domain."},
 				{Name: "SESSION_SECRET", Required: true, Secret: true, Desc: "The HMAC key that signs session cookies. Use at least 32 bytes after hex decoding.", When: "Always set it. Generate it once per environment with openssl rand -hex 32. Do not reuse it across environments. If you change it, every session ends."},
-				{Name: "ENV", Default: "dev", Desc: "A free-form environment tag (dev, staging, or prod). It appears in logs and metrics.", When: "Set it in staging and production so logs are easy to tell apart. Leave it as dev on your machine."},
+				{Name: "ENV", Default: "dev", Desc: "A free-form environment tag (dev, staging, or prod). It appears in the logs.", When: "Set it in staging and production so logs are easy to tell apart. Leave it as dev on your machine."},
 				{Name: "AUTO_MIGRATE", Default: "true", Desc: "Applies any pending database migrations on start.", When: "Keep it true for a single-instance deployment. Set it false when you run more than one instance: a bad migration would otherwise take down every replica at once, and concurrent replicas can race applying it. Instead run the /migrate binary shipped in the container image as a one-shot step (a Kubernetes Job, a deploy hook) before rolling out the new server version."},
 				{Name: "DOCS_ENABLED", Default: "false", Desc: "Serves this documentation page at /docs.", When: "Turn it on in development. Leave it off on a public production server unless you want the reference public."},
 				{Name: "CONFIG_FILE", Desc: "The path to an optional YAML overlay. The server applies it before the environment variables. It holds non-secret fields only.", When: "Set it only if you prefer a YAML file for non-secret config. Most deployments do not need it. Never put secrets in it."},
@@ -361,7 +352,7 @@ func envGroups() []EnvGroup {
 			Title: "Crypto & tokens",
 			Intro: "The key that signs OIDC id_tokens.",
 			Vars: []EnvVar{
-				{Name: "SIGNING_KEY_PATH", Desc: "The path to a PEM-encoded RSA private key. The server signs id_tokens with this key. If it is unset, the server generates a temporary key at start, and a restart invalidates all tokens.", When: "Set it in every environment where tokens must survive a restart. This means always, in practice. Leave it unset only for a throwaway test."},
+				{Name: "SIGNING_KEY_PATH", Desc: "The path to a PEM-encoded RSA private key, or to a directory of *.pem keys (needed to rotate keys without downtime). The server signs id_tokens with this key. If it is unset, the server generates a temporary key at start, and a restart invalidates all tokens.", When: "Set it in every environment where tokens must survive a restart. This means always, in practice. Leave it unset only for a throwaway test."},
 			},
 		},
 		{
@@ -378,7 +369,7 @@ func envGroups() []EnvGroup {
 			Vars: []EnvVar{
 				{Name: "MFA_ISSUER", Desc: "The TOTP issuer label shown in authenticator apps.", When: "Set it to your product or company name so users recognize the entry."},
 				{Name: "MFA_WEBAUTHN_RP_NAME", Desc: "The WebAuthn relying-party display name.", When: "Set it to your product or company name so the passkey prompt is clear."},
-				{Name: "FORCE_MFA", Default: "false", Desc: "Requires MFA for all users.", When: "Turn it on when every user must use a second factor. Leave it off to allow per-user or per-client policy."},
+				{Name: "FORCE_MFA", Default: "false", Desc: "Requires MFA for all users.", When: "Turn it on when every user must use a second factor. Leave it off to let each user decide."},
 			},
 		},
 		{
@@ -464,7 +455,7 @@ func systems() []System {
 			Summary: "It delegates authentication to external identity providers. It maps the result to a local user.",
 			Features: []string{
 				"Built-in Google and GitHub; config-driven generic OIDC and OAuth2",
-				"Account linking: match by (provider, sub), then by email, or else create",
+				"Account linking: match by (provider, sub), then by verified email, or else create",
 				"Caches provider claims for later attribute release",
 			},
 		},
@@ -476,17 +467,7 @@ func systems() []System {
 				"WebAuthn / FIDO2 passkeys",
 				"Passkey sign-in without a password; the passkey must verify the user, so it counts as both factors",
 				"Single-use backup codes",
-				"Per-user and per-client (acr_values) enforcement; optional FORCE_MFA",
-			},
-		},
-		{
-			Name:    "Per-service email allow-list",
-			Summary: "It restricts one OIDC client or CAS service to an explicit set of user emails.",
-			Features: []string{
-				"Opt in per service with require_allowlist; open by default",
-				"OIDC is enforced at the authorization-code step; CAS is enforced at ticket issuance",
-				"A per-service access gate; a denial never locks the account",
-				"Managed from the admin API and UI",
+				"Asked for as soon as a user adds a method; FORCE_MFA requires it from everyone",
 			},
 		},
 		{
@@ -494,7 +475,7 @@ func systems() []System {
 			Summary: "A forward-auth endpoint. It lets any compatible proxy delegate authentication to the LusoIAM server.",
 			Features: []string{
 				"First-class Caddy (forward_auth) support; Traefik (ForwardAuth) is supported",
-				"Returns identity headers (X-Auth-User, X-Auth-Email, and X-Auth-Groups) on success",
+				"Passes the user to the app in X-Auth-* headers",
 				"Accepts a session cookie or a bearer token",
 			},
 		},
@@ -502,9 +483,9 @@ func systems() []System {
 			Name:    "Admin portal",
 			Summary: "A REST API and a React UI to operate the server.",
 			Features: []string{
-				"Manage users, clients, CAS services, allow-lists, and upstream providers",
-				"Rotate client secrets; view and trigger signing-key rotation",
-				"Search and export the audit log",
+				"Manage users, OIDC clients, and CAS services; view the upstream providers",
+				"Rotate client secrets; view the signing keys",
+				"Search the audit log",
 			},
 		},
 		{
@@ -520,7 +501,7 @@ func systems() []System {
 			Summary: "An append-only record of every security-relevant event.",
 			Features: []string{
 				"An immutable log with actor, target, IP, user-agent, and JSON metadata",
-				"Covers sign-in, MFA, the token lifecycle, admin actions, allow-list changes, and access denials",
+				"Covers sign-in, MFA, the token lifecycle, and admin actions",
 			},
 		},
 		{

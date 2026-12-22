@@ -1,0 +1,160 @@
+{{ define "develop" }}
+<section class="page" id="development">
+  <h1>Run it on your machine</h1>
+  {{ template "guide" (index .Guides 0) }}
+  <p>Open <code>http://localhost:8080</code> and sign in with the account you
+  created. These docs are at <code>http://localhost:8080/docs</code>.</p>
+</section>
+
+<section class="page" id="scripts">
+  <h1>Commands and tests</h1>
+  <p class="lede">Run <code>make help</code> to see every command.</p>
+
+  <h3 id="scripts-check">Before you send a change</h3>
+  <div class="table">
+    <table>
+      <tbody>
+        <tr><td><code>make lint</code></td><td>Checks format and common mistakes (gofmt, go vet, Biome), like CI.</td></tr>
+        <tr><td><code>make test</code></td><td>Runs every Go test with the race detector.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout note">
+    <p>Many tests need PostgreSQL. Run <code>make compose-dev-up</code> first,
+    or they are skipped. They create their own databases and don't touch your
+    development data.</p>
+  </div>
+
+  <h3 id="scripts-build">Build and run</h3>
+  <div class="table">
+    <table>
+      <tbody>
+        <tr><td><code>make dev-server</code></td><td>Runs the server from source.</td></tr>
+        <tr><td><code>make web-dev</code></td><td>Runs the web UI with instant reload on port 5173.</td></tr>
+        <tr><td><code>make build</code></td><td>Builds one program, web UI included, at <code>./bin/iam-server</code>.</td></tr>
+        <tr><td><code>make run</code></td><td>Builds it, then runs it.</td></tr>
+        <tr><td><code>make web-format</code></td><td>Fixes the format of the web code.</td></tr>
+        <tr><td><code>make smoke-test</code></td><td>Checks a running server. Set <code>BASE_URL</code> to test another address.</td></tr>
+        <tr><td><code>make test-cover</code></td><td>Runs the tests and reports coverage.</td></tr>
+        <tr><td><code>make vuln</code>, <code>make vuln-web</code></td><td>Look for known vulnerabilities in the dependencies.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="scripts-data">Accounts, apps and keys</h3>
+  <div class="table">
+    <table>
+      <tbody>
+        <tr><td><code>make seed-user email=… password=… admin=1</code></td><td>Creates a user. Leave out <code>admin=1</code> for a normal one.</td></tr>
+        <tr><td><code>make grant-admin email=…</code></td><td>Makes an existing user an administrator.</td></tr>
+        <tr><td><code>make seed-client</code></td><td>Registers a test OIDC client.</td></tr>
+        <tr><td><code>make keygen</code></td><td>Creates a signing key at <code>./signing.pem</code>.</td></tr>
+        <tr><td><code>make rotate-key dir=…</code></td><td>Adds a new signing key to a folder.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="page" id="database">
+  <h1>Database and migrations</h1>
+  <p class="lede">
+    All state is in PostgreSQL. The Compose files use version 18. Changes to
+    the schema are migration files in
+    <code>internal/store/migrations</code>.
+  </p>
+
+  <h3 id="database-run">Run migrations</h3>
+  <p>The server applies new ones when it starts, unless
+  <code>AUTO_MIGRATE=false</code>. By hand:</p>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>make migrate-up                 # apply all pending migrations
+make migrate-down               # undo the most recent one
+make migrate-new name=add_foo   # create a new up / down pair</code></pre></figure>
+  <p>These use <code>DATABASE_URL</code>. Load your <code>.env</code> first
+  with <code>set -a; source .env; set +a</code>, or they use the local
+  default.</p>
+
+  <h3 id="database-rules">Rules for a new migration</h3>
+  <div class="callout danger">
+    <p><b>Never edit a migration that has been released.</b> Servers that
+    already ran it will not run it again. Add a new one.</p>
+  </div>
+  <ul>
+    <li>If your change affects existing rows, the migration must convert
+    them.</li>
+    <li>Every migration has an <code>up</code> and a <code>down</code> file,
+    named <code>NNNN_description.up.sql</code> and
+    <code>.down.sql</code>.</li>
+    <li>Times are <code>TIMESTAMPTZ</code>.</li>
+  </ul>
+
+  <h3 id="database-tables">Main tables</h3>
+  <div class="table">
+    <table>
+      <tbody>
+        <tr><td><code>users</code></td><td>One row per person.</td></tr>
+        <tr><td><code>user_credentials</code></td><td>Password hashes.</td></tr>
+        <tr><td><code>user_mfa_methods</code></td><td>Authenticator apps, passkeys and security keys.</td></tr>
+        <tr><td><code>user_backup_codes</code></td><td>Hashed backup codes.</td></tr>
+        <tr><td><code>user_identities</code></td><td>Links to Google, GitHub and other providers.</td></tr>
+        <tr><td><code>sessions</code></td><td>Browser sessions.</td></tr>
+        <tr><td><code>oidc_clients</code></td><td>Registered OpenID Connect apps.</td></tr>
+        <tr><td><code>oidc_auth_codes</code>, <code>oidc_access_tokens</code>, <code>oidc_refresh_tokens</code></td><td>Issued codes and tokens.</td></tr>
+        <tr><td><code>cas_services</code>, <code>cas_tickets</code></td><td>Registered CAS apps, and their tickets.</td></tr>
+        <tr><td><code>audit_log</code></td><td>What happened and who did it, split by month.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="database-reset">Start again with an empty database</h3>
+  <div class="callout warn">
+    <p>This deletes all your local data.</p>
+  </div>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>make compose-dev-clear</code></pre></figure>
+</section>
+
+<section class="page" id="contribution">
+  <h1>Contribute a change</h1>
+  <p class="lede">
+    The full rules are in <code>CONTRIBUTING.md</code>. This is the short
+    version.
+  </p>
+  <ol>
+    <li>For anything larger than a small fix, open an issue first.</li>
+    <li><a href="#development">Set up your machine</a>.</li>
+    <li>Create a branch that starts with <code>feat-</code>,
+    <code>fix-</code>, <code>chore-</code>, <code>docs-</code> or
+    <code>test-</code>.</li>
+    <li>Write the change and its tests. For sign-in, tokens or crypto, also
+    test what happens when it fails.</li>
+    <li>If a setting or a flow changed, update these docs
+    (<code>internal/api/docs/</code>) and
+    <code>deployments/.env.example</code>.</li>
+    <li>Run <code>make lint</code> and <code>make test</code>.</li>
+    <li>Commit with a
+    <a href="https://www.conventionalcommits.org/">Conventional Commits</a>
+    message, such as <code>feat(mfa): add WebAuthn enrollment</code>.</li>
+    <li>Open a pull request. It needs passing CI and two approvals.</li>
+  </ol>
+
+  <h3 id="contribution-style">Code style</h3>
+  <ul>
+    <li>Dependencies go one way: <code>api</code> uses <code>auth</code>, and
+    <code>auth</code> uses <code>store</code>.</li>
+    <li>Each package defines its own errors
+    (<code>var ErrNotFound = errors.New(...)</code>) and wraps them with
+    context (<code>%w</code>).</li>
+    <li>HTTP handlers answer errors as RFC 7807 Problem JSON.</li>
+    <li>Tests sit next to the code, in <code>foo_test.go</code>.</li>
+  </ul>
+
+  <h3 id="contribution-dependencies">Adding a dependency</h3>
+  <p>We keep the list short. Add one for a protocol or cryptography that is
+  risky to write yourself. For routing, configuration or logging, use the
+  standard library. Explain a new one in the commit message.</p>
+
+  <div class="callout danger">
+    <p><b>Found a security problem?</b> Don't open an issue or a pull request.
+    Follow <code>SECURITY.md</code>.</p>
+  </div>
+</section>
+{{ end }}

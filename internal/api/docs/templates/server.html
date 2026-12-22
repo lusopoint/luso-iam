@@ -1,0 +1,267 @@
+{{ define "server" }}
+<section class="page" id="introduction">
+  <h1>What LusoIAM does</h1>
+  <p class="lede">
+    LusoIAM is an identity server you host yourself. People sign in once, and
+    your apps trust that sign-in. It is one program with its admin console
+    built in, plus a PostgreSQL database.
+  </p>
+  <ul>
+    <li><b>Signs people in</b> with a password, a passkey, or an account they
+    already have (Google, GitHub, Microsoft and others).</li>
+    <li><b>Protects accounts</b> with two-factor authentication.</li>
+    <li><b>Connects your apps</b> through OpenID Connect, CAS, or a reverse
+    proxy.</li>
+    <li><b>Lets you manage it</b> from a console: people, apps, and a log of
+    what happened.</li>
+  </ul>
+  <p class="next-step">Ready to try it?
+  <a href="#production">Install it on a server</a>, or
+  <a href="#development">run it on your own machine</a>.</p>
+
+  <h3 id="systems">Everything it includes</h3>
+  <div class="cards">
+    {{ range .Systems }}
+    <div class="card">
+      <h4>{{ .Name }}</h4>
+      <p>{{ .Summary }}</p>
+      <ul>{{ range .Features }}<li>{{ . }}</li>{{ end }}</ul>
+    </div>
+    {{ end }}
+  </div>
+</section>
+
+<section class="page" id="production">
+  <span id="installation"></span>
+  <h1>Install on a server</h1>
+  {{ template "guide" (index .Guides 1) }}
+
+  <h3 id="production-check">Check that it works</h3>
+  <ul>
+    <li><code>BASE_URL</code> is exactly what people type in the browser: same
+    scheme, same host, no slash at the end.</li>
+    <li><code>&lt;BASE_URL&gt;/readyz</code> answers. This means the server
+    and its database are up.</li>
+    <li><code>&lt;BASE_URL&gt;/.well-known/openid-configuration</code> returns
+    JSON.</li>
+    <li>Your admin account has a second factor and backup codes.</li>
+  </ul>
+
+  <h3 id="production-backup">Back up two things</h3>
+  <div class="callout danger">
+    <p>The <b><code>pgdata</code> volume</b> is your whole database. The
+    <b><code>signing/signing.pem</code> file</b> signs your tokens; without
+    it, every issued token stops working. Keep a copy of both on another
+    machine.</p>
+  </div>
+
+  <p class="next-step">Next: <a href="#people">add people</a>, then
+  <a href="#choose">connect your first app</a>.</p>
+</section>
+
+<section class="page" id="people">
+  <h1>Manage people</h1>
+  <p class="lede">
+    Administrators manage accounts in the
+    <a href="/account/admin/">admin console</a>. Only accounts with admin
+    privileges can open it.
+  </p>
+
+  <h3 id="people-add">Add a person</h3>
+  <ol>
+    <li>Open <b>Users</b> and choose <b>New user</b>.</li>
+    <li>Fill in the name, email and username.</li>
+    <li>Let the server generate a password, or type one.</li>
+    <li>Send the temporary password to the person yourself. It is shown only
+    once.</li>
+  </ol>
+  <p>To let people register on their own instead, set
+  <a href="#env-signup-enabled"><code>SIGNUP_ENABLED</code></a> and
+  <a href="#env-smtp-host">configure email</a>.</p>
+
+  <h3 id="people-help">Help someone who can't sign in</h3>
+  <p>Open the person in <b>Users</b>, then:</p>
+  <div class="table">
+    <table>
+      <thead><tr><th>The problem</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td>Forgot the password</td><td><b>Reset password</b>. This also signs them out everywhere.</td></tr>
+        <tr><td>Lost their phone, no backup codes</td><td><b>Remove all MFA methods</b>. They set up two-factor again after signing in. First make sure the request really comes from them.</td></tr>
+        <tr><td>Status is locked or disabled</td><td><b>Unlock account</b>.</td></tr>
+        <tr><td>Too many wrong passwords</td><td>Nothing. It clears after 15 minutes.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="people-leave">When someone leaves</h3>
+  <p>Choose <b>Lock account</b> to keep the account but block it, or <b>Delete
+  user</b>. Both end their LusoIAM sessions and stop their apps from renewing
+  access. An app can keep its own session until that one expires.</p>
+
+  <h3 id="people-stolen">When an account may be stolen</h3>
+  <ol>
+    <li>Choose <b>Lock account</b>. This ends every session.</li>
+    <li>Look at <b>Audit log</b> to see what happened.</li>
+    <li>Reset the password, check the two-factor methods, then unlock.</li>
+  </ol>
+
+  <h3 id="people-admin">Make someone an administrator</h3>
+  <p>Turn on <b>Grant admin privileges</b> when you create the user. For an
+  account that already exists, run this from a copy of the repository, with
+  <code>DATABASE_URL</code> set:</p>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>make grant-admin email=person@example.com</code></pre></figure>
+</section>
+
+<section class="page" id="mfa">
+  <h1>Require two-factor</h1>
+  <p class="lede">
+    By default each person decides. As soon as someone adds a method, LusoIAM
+    asks for it at every sign-in, unless they use a passkey, which already
+    counts as both steps.
+  </p>
+
+  <h3 id="mfa-everyone">Require it from everyone</h3>
+  <ol>
+    <li>Set <code>FORCE_MFA=true</code>.</li>
+    <li>Restart the server.</li>
+  </ol>
+  <p>A person without a method is sent to set one up the next time they sign
+  in. Tell people before you turn it on.</p>
+
+  <h3 id="mfa-methods">What people can use</h3>
+  <ul>
+    <li><b>Passkeys and security keys</b> (WebAuthn / FIDO2). A passkey that
+    checks a fingerprint, face or PIN counts as both steps.</li>
+    <li><b>Authenticator apps</b> (TOTP, RFC 6238).</li>
+    <li><b>Backup codes</b>: ten codes, each used once.</li>
+  </ul>
+  <p>Point people to <a href="#two-factor">Two-factor and passkeys</a> for the
+  steps.</p>
+
+  <div class="callout warn">
+    <p><b>Passkeys belong to your domain.</b> They are tied to the host in
+    <code>BASE_URL</code>. If you change the domain, everyone must add their
+    passkeys again.</p>
+  </div>
+</section>
+
+<section class="page" id="federation">
+  <h1>Google, GitHub and others</h1>
+  <p class="lede">
+    Let people sign in with an account they already have. Each provider you
+    set up adds a button to the sign-in page.
+  </p>
+
+  <h3 id="federation-google">Add Google</h3>
+  <ol>
+    <li>Create an OAuth client in the Google Cloud console.</li>
+    <li>Set its redirect URI to
+    <code>&lt;BASE_URL&gt;/oauth/callback/google</code>.</li>
+    <li>Set <code>GOOGLE_CLIENT_ID</code> and
+    <code>GOOGLE_CLIENT_SECRET</code>.</li>
+    <li>Restart the server.</li>
+  </ol>
+
+  <h3 id="federation-github">Add GitHub</h3>
+  <ol>
+    <li>Create an OAuth app in your GitHub settings.</li>
+    <li>Set its callback URL to
+    <code>&lt;BASE_URL&gt;/oauth/callback/github</code>.</li>
+    <li>Set <code>GITHUB_CLIENT_ID</code> and
+    <code>GITHUB_CLIENT_SECRET</code>.</li>
+    <li>Restart the server.</li>
+  </ol>
+
+  <h3 id="federation-oidc">Add Microsoft, Okta, GitLab, Keycloak or another</h3>
+  <p>Any provider that supports OpenID Connect works. Give each one a short
+  name, list the names in <code>OIDC_PROVIDERS</code>, and add its settings
+  with that name in capitals:</p>
+  <figure class="code"><figcaption>.env</figcaption><pre><code>OIDC_PROVIDERS=okta
+
+OIDC_OKTA_ISSUER=https://acme.okta.com
+OIDC_OKTA_CLIENT_ID=...
+OIDC_OKTA_CLIENT_SECRET=...
+OIDC_OKTA_DISPLAY_NAME=Okta</code></pre></figure>
+  <p>At the provider, set the redirect URI to
+  <code>&lt;BASE_URL&gt;/oauth/callback/okta</code>, with your own short name
+  at the end. With Docker Compose, put these lines in
+  <code>deployments/.env</code>; the Compose file passes them on.</p>
+
+  <h3 id="federation-linking">Which account does the person get?</h3>
+  <ol>
+    <li>If they used this provider before, the same account.</li>
+    <li>If the provider has verified their email and an account with that
+    email exists, that account. The two are linked automatically.</li>
+    <li>Otherwise, a new account.</li>
+  </ol>
+  <div class="callout warn">
+    <p>Because of the last rule, anyone who can sign in at the provider can
+    get an account here, even with <code>SIGNUP_ENABLED=false</code>. If only
+    your organization may enter, restrict the app at the provider.</p>
+  </div>
+</section>
+
+<section class="page" id="operations">
+  <h1>Keep it running</h1>
+  <p class="lede">Updates, logs, health checks and keys. The commands run in
+  the <code>deployments</code> folder.</p>
+
+  <h3 id="operations-update">Update</h3>
+  <ol>
+    <li>Read the release notes, and <a href="#production-backup">back
+    up</a>.</li>
+    <li>Get the new version of the repository.</li>
+    <li>Rebuild and restart:</li>
+  </ol>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>docker compose up -d --build</code></pre></figure>
+  <p>The server updates its database when it starts. If you run more than one
+  copy, set <a href="#env-auto-migrate"><code>AUTO_MIGRATE=false</code></a>
+  and run <code>/migrate</code> once first.</p>
+  <div class="callout warn">
+    <p><b>Moving from PostgreSQL 16 to 18</b> needs a dump and a restore.
+    Follow "Upgrade from PostgreSQL 16" in the README before you start the new
+    version.</p>
+  </div>
+
+  <h3 id="operations-logs">Read the logs</h3>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>docker compose logs -f iam</code></pre></figure>
+  <p>For who signed in and what administrators changed, open <b>Audit log</b>
+  in the <a href="/account/admin/audit">admin console</a>.</p>
+
+  <h3 id="operations-health">Monitor it</h3>
+  <div class="table">
+    <table>
+      <thead><tr><th>Address</th><th>Answers 200 when</th></tr></thead>
+      <tbody>
+        <tr><td><code>/healthz</code></td><td>The server is running.</td></tr>
+        <tr><td><code>/readyz</code></td><td>The server can also reach its database. Use this one for alerts.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="operations-keys">Replace the signing key</h3>
+  <p>To replace the key without signing anyone out,
+  <a href="#env-signing-key-path"><code>SIGNING_KEY_PATH</code></a> must point
+  to a folder of <code>*.pem</code> files. The file whose name sorts last
+  signs new tokens; the others still verify old ones. The default Compose file
+  uses a single file, so change the path and the volume first.</p>
+  <ol>
+    <li>Put the current key in the folder and name it
+    <code>0000-signing.pem</code>. Don't keep the name
+    <code>signing.pem</code>: it sorts after the new files, so the server would
+    go on signing with the old key.</li>
+    <li>Add a new key: <code>make rotate-key dir=/path/to/keys</code>. Its name
+    starts with today's date.</li>
+    <li>Restart the server. <b>Signing keys</b> in the admin console shows the
+    new key as primary.</li>
+    <li>Wait until old tokens expire. That is one hour, unless you gave a
+    client a longer time.</li>
+    <li>Delete the old key and restart again.</li>
+  </ol>
+
+  <h3 id="operations-audit">Trim the audit log</h3>
+  <p>The log is stored by month. This removes every month before the one you
+  give. Try it with <code>dry_run=1</code> first.</p>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>make audit-prune before=2026-01 dry_run=1</code></pre></figure>
+</section>
+{{ end }}

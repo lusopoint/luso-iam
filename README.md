@@ -274,7 +274,7 @@ Common optional settings:
 The full list, with **when to set each one**, is on the in-app docs page and in [`deployments/.env.example`](deployments/.env.example).
 
 > [!TIP]
-> Set `DOCS_ENABLED=true` in development. Open **`/docs`** for the environment reference, protocol endpoints, and setup guides.
+> Set `DOCS_ENABLED=true` in development. Open **`/docs`** for guides (using your account, running a server, connecting an app) and for the reference of every setting and route.
 
 ---
 
@@ -282,7 +282,7 @@ The full list, with **when to set each one**, is on the in-app docs page and in 
 
 | Area | Paths |
 | --- | --- |
-| 🩺 Health and metrics | `/healthz`, `/readyz`, `/metrics` |
+| 🩺 Health | `/healthz`, `/readyz` |
 | 🔎 OIDC discovery | `/.well-known/openid-configuration`, `/.well-known/jwks.json` |
 | 🔑 OAuth 2.0 / OIDC | `/oauth2/authorize`, `/oauth2/token`, `/oauth2/userinfo`, `/oauth2/introspect`, `/oauth2/revoke` |
 | 🎫 CAS | `/cas/login`, `/cas/logout`, `/cas/validate`, `/cas/serviceValidate`, `/cas/p3/serviceValidate`, `/cas/proxyValidate`, `/cas/p3/proxyValidate` |
@@ -325,7 +325,7 @@ The server ships a full [reference page](https://auth.lusopoint.com/docs). Set `
 - A pull request needs passing CI, one approval, and no lint warnings.
 - Keep the runtime section of `go.mod` short. Justify any new `require` entry.
 
-Run `make test` and `make lint` before you open a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full local setup and PR checklist, or the `/docs` page under **Contribution**.
+Run `make test` and `make lint` before you open a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full local setup and PR checklist, or **Contribute a change** on the `/docs` page.
 
 ---
 
