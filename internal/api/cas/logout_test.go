@@ -13,8 +13,7 @@ import (
 	"github.com/lusopoint/lusoiam/internal/store/postgres"
 )
 
-// sign-out only follows a destination the server knows: a registered CAS
-// service or an allowed proxy origin, never an arbitrary site
+// sign-out only redirects to a registered service or an allowed proxy origin
 func TestLogout_RedirectsOnlyToKnownDestinations(t *testing.T) {
 	e := newEnv(t, true)
 	app := fmt.Sprintf("https://cas-app-%d.example.com/home", atomic.AddInt64(&seq, 1))

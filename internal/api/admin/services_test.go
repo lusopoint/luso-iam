@@ -11,9 +11,7 @@ import (
 	authcas "github.com/lusopoint/lusoiam/internal/auth/cas"
 )
 
-// a service registered through the admin API accepts its own host and no
-// other: the match is a prefix, which used to let app.example.com.evil.net
-// (and evil.net/x.example.com with a wildcard host) receive service tickets
+// a service accepts its own host and no other, like app.example.com.evil.net
 func TestCreateCASService_MatchesOnlyItsOwnHost(t *testing.T) {
 	mux := newMux(t)
 	adminSess := newSession(t, newUser(t, true).ID)

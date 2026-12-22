@@ -13,8 +13,7 @@ func TestRealIP(t *testing.T) {
 	}{
 		{"untrusted peer, its X-Forwarded-For is ignored", "198.51.100.7:4000", "203.0.113.9", "198.51.100.7"},
 		{"trusted proxy, the client it saw", "10.0.0.2:4000", "203.0.113.9", "203.0.113.9"},
-		// a proxy like Cloudflare appends to whatever the client sent: the
-		// client-chosen leftmost entry must not win
+		// the client can write the first entry, so it can't be trusted
 		{"trusted proxy, client prepended a fake entry", "10.0.0.2:4000", "1.2.3.4, 203.0.113.9", "203.0.113.9"},
 		{"trusted proxy, several hops", "10.0.0.2:4000", "203.0.113.9, 10.0.0.5", "203.0.113.9"},
 		{"ipv6 peer keeps no brackets", "[2001:db8::1]:4000", "", "2001:db8::1"},
@@ -23,8 +22,7 @@ func TestRealIP(t *testing.T) {
 		{"ipv4-mapped ipv6", "[::ffff:198.51.100.7]:4000", "", "198.51.100.7"},
 		{"trusted proxy added the client's port", "10.0.0.2:4000", "1.2.3.4, 203.0.113.9:5555", "203.0.113.9"},
 		{"trusted proxy added an ipv6 client's port", "10.0.0.2:4000", "1.2.3.4, [2001:db8::7]:5555", "2001:db8::7"},
-		// what is left of an unreadable entry can't be verified: keep the
-		// last known hop instead of believing it
+		// stop at an entry that isn't an IP and keep the last good one
 		{"trusted proxy sent garbage", "10.0.0.2:4000", "not-an-ip", "10.0.0.2"},
 		{"garbage after a client-chosen entry", "10.0.0.2:4000", "1.2.3.4, unknown", "10.0.0.2"},
 		{"garbage behind a trusted hop", "10.0.0.2:4000", "1.2.3.4, unknown, 10.0.0.5", "10.0.0.5"},
@@ -49,8 +47,7 @@ func TestRealIP(t *testing.T) {
 	}
 }
 
-// a proxy may add its own X-Forwarded-For header after the client's instead of
-// extending it: the client's header must not win
+// some proxies add a second X-Forwarded-For header after the client's one
 func TestRealIP_SeparateForwardedForHeaders(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "10.0.0.2:4000"
@@ -65,8 +62,6 @@ func TestRealIP_SeparateForwardedForHeaders(t *testing.T) {
 	}
 }
 
-// without RealIP in the chain (a handler test), ClientIP uses the peer and
-// never trusts X-Forwarded-For
 func TestClientIP_WithoutRealIPIgnoresForwardedFor(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "[2001:db8::1]:4000"

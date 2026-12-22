@@ -16,11 +16,9 @@ const casServiceColumns = `
 	created_at, updated_at, deleted_at
 `
 
-// FindCASServicesForURL returns the enabled, non deleted services whose
-// match_pattern matches the given URL via SQL LIKE, most specific first
-//
-// LIKE compares plain text and knows nothing about hosts: callers must check
-// the host too, use the CAS service's ResolveService instead of this directly
+// FindCASServicesForURL returns the enabled services that match the URL, most
+// specific first
+// it doesn't check the host: use ResolveService instead of calling this directly
 func (s *Store) FindCASServicesForURL(ctx context.Context, serviceURL string) ([]CASService, error) {
 	q := `SELECT ` + casServiceColumns + ` FROM cas_services
 	      WHERE deleted_at IS NULL

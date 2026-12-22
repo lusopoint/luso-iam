@@ -6,29 +6,25 @@ import (
 	"strings"
 )
 
-// stand-ins for the LIKE wildcards once escapes are resolved, so an escaped
-// (literal) % or _ can't be mistaken for one
+// placeholders for the LIKE wildcards, so they don't get mixed up with an
+// escaped % or _
 const (
 	anyRun = "\x00" // %
 	anyOne = "\x01" // _
 )
 
-// hostAllowed reports whether serviceURL really is on the host its LIKE
-// pattern names. LIKE compares plain text, so a wildcard also runs across
-// the end of the host: "https://app.example.com%" (what registering
-// https://app.example.com stores) matches https://app.example.com.evil.net
-// and https://app.example.com@evil.net, and "https://%.example.com/%" matches
-// https://evil.net/x.example.com/. Any of those would receive the redirect
-// and the service ticket
+// hostAllowed checks that serviceURL is on the host named in the pattern
 //
-// it only narrows a LIKE match, it doesn't replace it. Within the host:
-//   - % matches any part of the host, never past it
-//   - a % that ends the host adds a port, or one more label (or port) when it
-//     follows a dot or colon ("10.0.0.%", "localhost:%")
-//   - _ matches one character other than a dot
+// LIKE only compares text, so "https://app.example.com%" also matches
+// https://app.example.com.evil.net, which would then receive the login ticket
 //
-// a pattern with no host at all ("https://%", "%") still allows every site,
-// someone wrote that on purpose
+// inside the host:
+//   - % matches any part of the host, but never goes past it
+//   - % at the end only allows a port, or one more part after a dot or colon
+//     ("10.0.0.%", "localhost:%")
+//   - _ matches one character, but not a dot
+//
+// a pattern without a host ("https://%" or "%") allows every site
 func hostAllowed(likePattern, serviceURL string) bool {
 	p := likeTokens(likePattern)
 	if prefix, ok := strings.CutSuffix(p, anyRun); ok &&
@@ -44,7 +40,7 @@ func hostAllowed(likePattern, serviceURL string) bool {
 	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
 		host = rest[:i]
 	}
-	// no wildcard up to the end of the host: LIKE already compared it exactly
+	// no wildcard in the host, so LIKE already compared it exactly
 	if !strings.ContainsAny(scheme+host, anyRun+anyOne) {
 		return true
 	}
@@ -59,7 +55,7 @@ func hostAllowed(likePattern, serviceURL string) bool {
 	return hostRegexp(host).MatchString(strings.ToLower(u.Host))
 }
 
-// hostRegexp turns the host part of a tokenized LIKE pattern into a regexp
+// hostRegexp turns the host part of a pattern into a regexp
 func hostRegexp(host string) *regexp.Regexp {
 	host = strings.ToLower(host)
 	var b strings.Builder
@@ -85,8 +81,7 @@ func hostRegexp(host string) *regexp.Regexp {
 	return regexp.MustCompile(b.String())
 }
 
-// likeTokens resolves the backslash escapes of a LIKE pattern and replaces
-// its wildcards with anyRun / anyOne
+// likeTokens replaces % and _ with anyRun and anyOne, except when escaped with \
 func likeTokens(pattern string) string {
 	var b strings.Builder
 	escaped := false

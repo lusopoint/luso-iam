@@ -57,9 +57,8 @@ func (s *Service) ResolveService(ctx context.Context, serviceURL string) (*postg
 	return s.findService(ctx, normalizeServiceURL(serviceURL))
 }
 
-// findService returns the most specific registered service for an already
-// normalized URL, skipping any whose pattern matched only because a wildcard
-// ran past the end of the host (see hostAllowed)
+// findService returns the most specific service for a normalized URL
+// it skips the ones on a different host (see hostAllowed)
 func (s *Service) findService(ctx context.Context, serviceURL string) (*postgres.CASService, error) {
 	candidates, err := s.store.FindCASServicesForURL(ctx, serviceURL)
 	if err != nil {

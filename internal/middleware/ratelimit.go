@@ -59,47 +59,40 @@ func (t *TrustedProxies) Contains(ip net.IP) bool {
 }
 
 // ClientIP returns the real source IP of the request
-// if the remote address (r.RemoteAddr) is a trusted proxy, walks X-Forwarded-For from
-// right to left, returning the first IP that isn't itself a trusted proxy
-// otherwise returns RemoteAddr directly
-//
-// right-to-left, because XFF accumulates proxies left-to-right, with the
-// real client at the leftmost position we trust only entries appended by our own proxies
+// behind a trusted proxy it reads X-Forwarded-For from right to left and
+// returns the first IP that isn't a trusted proxy
+// each proxy adds its entry on the right, so the left ones can be faked
 func (t *TrustedProxies) ClientIP(r *http.Request) string {
 	peer := stripPort(r.RemoteAddr)
 	peerIP := net.ParseIP(peer)
 
-	// untrusted peer, ignore any XFF they sent
+	// not a trusted proxy, so ignore the header
 	if !t.Contains(peerIP) {
 		return peer
 	}
 
-	// a proxy may append its entry as a second X-Forwarded-For header instead
-	// of extending the first: read them all, or the client's own header wins
+	// the header can appear more than once, so read them all
 	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 
-	// walk XFF right to left, the closest to us entries are the most
-	// trustworthy because they were appended by proxies we trust
 	client := peer
 	for i := len(parts) - 1; i >= 0; i-- {
 		ip := forwardedIP(parts[i])
 		if ip == "" {
-			// unreadable, so everything further left is unverified too:
-			// stop at the last hop we know rather than trust it
+			// not an IP: stop here and keep the last good one
 			return client
 		}
 		client = ip
 		if !t.Contains(net.ParseIP(ip)) {
-			// first non trusted entry walking back, real client
+			// not one of our proxies, so this is the client
 			return client
 		}
 	}
-	// every hop is one of ours: the leftmost is the best guess
+	// every entry is a trusted proxy, so use the first one
 	return client
 }
 
-// forwardedIP reads one X-Forwarded-For entry, "" when it isn't an IP.
-// Some proxies add the client's port ("203.0.113.9:5555", "[2001:db8::7]:5555")
+// forwardedIP reads one X-Forwarded-For entry, with or without a port
+// it returns "" when the entry isn't an IP
 func forwardedIP(entry string) string {
 	entry = strings.TrimSpace(entry)
 	if ip := normalizeIP(entry); ip != "" {

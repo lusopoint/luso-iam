@@ -242,8 +242,7 @@ func TestEndingAccess_IsAllOrNothing(t *testing.T) {
 	}
 }
 
-// the status values are the ones the users table allows (active, locked,
-// disabled): anything else is a 400, never a database error (500)
+// only active, locked and disabled are accepted, anything else is a 400
 func TestUpdateUser_StatusValues(t *testing.T) {
 	mux := newMux(t)
 	adminSess := newSession(t, newUser(t, true).ID)
@@ -265,7 +264,7 @@ func TestUpdateUser_StatusValues(t *testing.T) {
 	}
 }
 
-// an admin can't lock or disable their own account, they'd be shut out
+// an admin can't lock or disable their own account
 func TestUpdateUser_CannotLockOrDisableSelf(t *testing.T) {
 	mux := newMux(t)
 	admin := newUser(t, true)
@@ -279,7 +278,7 @@ func TestUpdateUser_CannotLockOrDisableSelf(t *testing.T) {
 	}
 }
 
-// the lock action sets the status the UI's "Locked" filter looks for
+// locking a user sets the status to "locked"
 func TestLockUser_SetsLockedStatus(t *testing.T) {
 	mux := newMux(t)
 	adminSess := newSession(t, newUser(t, true).ID)

@@ -72,7 +72,7 @@ func Render(w http.ResponseWriter, pages map[string]*template.Template, name str
 	_ = tmpl.ExecuteTemplate(w, "base", data)
 }
 
-// Register mounts the shared static assets (tokens.css, auth.css, webauthn.js, passkey-login.js, confirm-submit.js, docs.css, docs.js)
+// Register serves the shared CSS and JS files under /static/
 func Register(mux *http.ServeMux) {
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
