@@ -1,9 +1,11 @@
 package cas
 
 import (
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/lusopoint/lusoiam/internal/audit"
 	"net/http"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/lusopoint/lusoiam/internal/audit"
 )
 
 // logout handles GET /cas/logout
@@ -21,13 +23,26 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 			Actor: &actor,
 		}))
 	}
-	destination := r.URL.Query().Get("service")
-	if destination == "" {
-		destination = r.URL.Query().Get("url")
-	}
-	if destination == "" {
-		destination = "/cas/login"
-	}
+	http.Redirect(w, r, h.logoutDestination(r), http.StatusFound)
+}
 
-	http.Redirect(w, r, destination, http.StatusFound)
+// logoutDestination is where to send the browser after sign-out: the
+// service= (or url=) given, but only when it is a registered CAS service or
+// an allowed proxy origin, so a trusted sign-out link can't land on any
+// site (an open redirect). Anything else goes to the sign-in page
+func (h *Handler) logoutDestination(r *http.Request) string {
+	dest := r.URL.Query().Get("service")
+	if dest == "" {
+		dest = r.URL.Query().Get("url")
+	}
+	if dest == "" {
+		return "/cas/login"
+	}
+	if _, err := h.cas.ResolveService(r.Context(), dest); err == nil {
+		return dest
+	}
+	if safe := h.safeRedirect(dest); safe != "" {
+		return safe
+	}
+	return "/cas/login"
 }
