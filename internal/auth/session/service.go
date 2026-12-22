@@ -10,6 +10,7 @@ import (
 
 	authmfa "github.com/lusopoint/lusoiam/internal/auth/mfa"
 	"github.com/lusopoint/lusoiam/internal/crypto"
+	"github.com/lusopoint/lusoiam/internal/middleware"
 	"github.com/lusopoint/lusoiam/internal/store/postgres"
 )
 
@@ -87,7 +88,7 @@ type CreateParams struct {
 
 // Create persists a new session for the given user and writes the signed cookie on response
 func (s *Service) Create(ctx context.Context, w http.ResponseWriter, r *http.Request, p CreateParams) (*postgres.Session, error) {
-	ua, ip := r.UserAgent(), clientIP(r)
+	ua, ip := r.UserAgent(), middleware.ClientIP(r)
 	expiresAt := time.Now().Add(s.lifetime)
 
 	sess, err := s.store.CreateSessionForActiveUser(ctx, postgres.CreateSessionParams{
@@ -224,25 +225,6 @@ func uuidToString(u pgtype.UUID) string {
 		pos += 2
 	}
 	return string(out)
-}
-
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		for i := 0; i < len(xff); i++ {
-			if xff[i] == ',' {
-				return xff[:i]
-			}
-		}
-		return xff
-	}
-	// r.RemoteAddr is host:port; strip port
-	host := r.RemoteAddr
-	for i := len(host) - 1; i >= 0; i-- {
-		if host[i] == ':' {
-			return host[:i]
-		}
-	}
-	return host
 }
 
 func stringPtr(s string) *string {

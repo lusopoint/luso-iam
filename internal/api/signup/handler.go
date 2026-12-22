@@ -101,7 +101,7 @@ func (h *Handler) signupPOST(w http.ResponseWriter, r *http.Request) {
 		Password:  password,
 		FirstName: firstName,
 		LastName:  lastName,
-		RequestIP: clientIP(r),
+		RequestIP: middleware.ClientIP(r),
 		UserAgent: r.Header.Get("User-Agent"),
 	})
 
@@ -224,19 +224,4 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(b[i:])
-}
-
-// clientIP returns the immediate peer's address sans port. The CSRF
-// and rate-limit middleware already handles trusted-proxy XFF parsing
-// upstream; for audit purposes the request_id correlates with the
-// access log which has the correctly-derived IP, so we don't need to
-// duplicate that work here.
-func clientIP(r *http.Request) string {
-	addr := r.RemoteAddr
-	for i := len(addr) - 1; i >= 0; i-- {
-		if addr[i] == ':' {
-			return addr[:i]
-		}
-	}
-	return addr
 }

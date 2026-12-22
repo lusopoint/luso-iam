@@ -449,6 +449,35 @@ func TestLoginPage_OffersPasskey(t *testing.T) {
 	}
 }
 
+// an IPv6 client can sign in (its address used to keep the brackets and
+// fail the inet column with a 500), and a forged X-Forwarded-For from a peer
+// that isn't a trusted proxy lands in neither the session nor the audit log
+func TestLoginPOST_RecordsTheRealClientIP(t *testing.T) {
+	e := newEnv(t, true)
+	user := newUser(t)
+	form := url.Values{"email": {*user.Email}, "password": {testPassword}}
+	r := httptest.NewRequest(http.MethodPost, "/cas/login", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.RemoteAddr = "[2001:db8::1]:54321"
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	rec := e.do(r)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status %d, want 302: %s", rec.Code, rec.Body.String())
+	}
+	if s := sessionFrom(t, rec); s.IPAddress == nil || *s.IPAddress != "2001:db8::1" {
+		t.Errorf("session IP = %q, want 2001:db8::1", deref(s.IPAddress))
+	}
+	var auditIP *string
+	if err := sharedStore.Pool().QueryRow(context.Background(),
+		`SELECT ip_address FROM audit_log WHERE event_type = $1 AND actor_id = $2 ORDER BY created_at DESC LIMIT 1`,
+		audit.EventLoginSuccess, user.ID).Scan(&auditIP); err != nil {
+		t.Fatalf("read audit event: %v", err)
+	}
+	if auditIP == nil || *auditIP != "2001:db8::1" {
+		t.Errorf("audit IP = %q, want 2001:db8::1", deref(auditIP))
+	}
+}
+
 // the password form follows an allowed rd= too, like the MFA step does
 func TestLoginPOST_FollowsAllowedRedirect(t *testing.T) {
 	e := newEnv(t, true)
@@ -463,4 +492,11 @@ func TestLoginPOST_FollowsAllowedRedirect(t *testing.T) {
 	if s := sessionFrom(t, rec); s.ACR != "0" || !slices.Equal(s.AMR, []string{"pwd"}) {
 		t.Fatalf("session ACR %q AMR %v, want ACR 0 AMR [pwd]", s.ACR, s.AMR)
 	}
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
 }

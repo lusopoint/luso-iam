@@ -74,28 +74,38 @@ func (t *TrustedProxies) ClientIP(r *http.Request) string {
 		return peer
 	}
 
-	xff := r.Header.Get("X-Forwarded-For")
-	if xff == "" {
-		return peer
-	}
+	// a proxy may append its entry as a second X-Forwarded-For header instead
+	// of extending the first: read them all, or the client's own header wins
+	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 
 	// walk XFF right to left, the closest to us entries are the most
 	// trustworthy because they were appended by proxies we trust
-	parts := strings.Split(xff, ",")
+	client := peer
 	for i := len(parts) - 1; i >= 0; i-- {
-		candidate := strings.TrimSpace(parts[i])
-		ip := net.ParseIP(candidate)
-		if ip == nil {
-			continue
+		ip := forwardedIP(parts[i])
+		if ip == "" {
+			// unreadable, so everything further left is unverified too:
+			// stop at the last hop we know rather than trust it
+			return client
 		}
-		if !t.Contains(ip) {
+		client = ip
+		if !t.Contains(net.ParseIP(ip)) {
 			// first non trusted entry walking back, real client
-			return candidate
+			return client
 		}
 	}
+	// every hop is one of ours: the leftmost is the best guess
+	return client
+}
 
-	// return the leftmost entry as the best guess.
-	return strings.TrimSpace(parts[0])
+// forwardedIP reads one X-Forwarded-For entry, "" when it isn't an IP.
+// Some proxies add the client's port ("203.0.113.9:5555", "[2001:db8::7]:5555")
+func forwardedIP(entry string) string {
+	entry = strings.TrimSpace(entry)
+	if ip := normalizeIP(entry); ip != "" {
+		return ip
+	}
+	return normalizeIP(stripPort(entry))
 }
 
 func stripPort(addr string) string {

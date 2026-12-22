@@ -82,7 +82,7 @@ func (h *Handler) forgotPOST(w http.ResponseWriter, r *http.Request) {
 	email := r.PostFormValue("email")
 	// Service.Request handles the empty-email and unknown-email cases
 	// as silent no-ops, we don't branch on the result for security
-	if err := h.svc.Request(r.Context(), email, clientIP(r), r.Header.Get("User-Agent")); err != nil {
+	if err := h.svc.Request(r.Context(), email, middleware.ClientIP(r), r.Header.Get("User-Agent")); err != nil {
 		// operator-side failure (DB down, SMTP down). Log loudly. We
 		// still render the success page so the failure mode looks
 		// identical to a normal request preserves the enumeration
@@ -187,11 +187,6 @@ func renderResetInvalid(w http.ResponseWriter, r *http.Request) {
 	web.Render(w, templates, "reset_invalid.html", http.StatusBadRequest, resetInvalidData{
 		CSPNonce: middleware.CSPNonceFromContext(r.Context()),
 	})
-}
-
-// clientIP pulls the client IP from the request
-func clientIP(r *http.Request) string {
-	return r.RemoteAddr
 }
 
 // itoa is a no-allocation int-to-string helper for short positive
