@@ -3,7 +3,7 @@ export interface AdminUser {
   email?: string
   username?: string
   display_name?: string
-  status: 'active' | 'disabled' | 'pending'
+  status: 'active' | 'locked' | 'disabled'
   is_admin: boolean
   email_verified: boolean
   last_login_at?: string

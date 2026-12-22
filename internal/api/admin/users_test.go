@@ -241,3 +241,61 @@ func TestEndingAccess_IsAllOrNothing(t *testing.T) {
 		})
 	}
 }
+
+// the status values are the ones the users table allows (active, locked,
+// disabled): anything else is a 400, never a database error (500)
+func TestUpdateUser_StatusValues(t *testing.T) {
+	mux := newMux(t)
+	adminSess := newSession(t, newUser(t, true).ID)
+
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{`{"status":"locked"}`, http.StatusOK},
+		{`{"status":"disabled"}`, http.StatusOK},
+		{`{"status":"active"}`, http.StatusOK},
+		{`{"status":"pending"}`, http.StatusBadRequest},
+		{`{"status":"banana"}`, http.StatusBadRequest},
+	} {
+		rec := patchUser(t, mux, adminSess, newUser(t, false), c.body)
+		if rec.Code != c.want {
+			t.Errorf("%s: status = %d, want %d (body: %s)", c.body, rec.Code, c.want, rec.Body.String())
+		}
+	}
+}
+
+// an admin can't lock or disable their own account, they'd be shut out
+func TestUpdateUser_CannotLockOrDisableSelf(t *testing.T) {
+	mux := newMux(t)
+	admin := newUser(t, true)
+	adminSess := newSession(t, admin.ID)
+
+	for _, status := range []string{"locked", "disabled"} {
+		rec := patchUser(t, mux, adminSess, admin, `{"status":"`+status+`"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "self_disable") {
+			t.Errorf("%s: status = %d (body: %s), want 400 self_disable", status, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// the lock action sets the status the UI's "Locked" filter looks for
+func TestLockUser_SetsLockedStatus(t *testing.T) {
+	mux := newMux(t)
+	adminSess := newSession(t, newUser(t, true).ID)
+	target := newUser(t, false)
+
+	for _, step := range []struct{ action, want string }{{"lock", "locked"}, {"unlock", "active"}} {
+		rec := adminRequest(t, mux, adminSess, http.MethodPost, "/admin/v1/users/"+uuidString(target.ID)+"/"+step.action, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200 (body: %s)", step.action, rec.Code, rec.Body.String())
+		}
+		u, err := sharedStore.GetUserByID(context.Background(), target.ID)
+		if err != nil {
+			t.Fatalf("load user: %v", err)
+		}
+		if u.Status != step.want {
+			t.Errorf("after %s: user status = %q, want %q", step.action, u.Status, step.want)
+		}
+	}
+}

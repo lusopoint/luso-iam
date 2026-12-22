@@ -266,10 +266,11 @@ func (h *Handler) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Status != nil {
 		switch *req.Status {
-		case "active", "disabled", "pending":
+		// the values the users table allows (0001_init)
+		case "active", "locked", "disabled":
 		default:
 			writeProblem(w, http.StatusBadRequest, "invalid_status",
-				"status must be active, disabled, or pending.")
+				"status must be active, locked, or disabled.")
 			return
 		}
 	}
@@ -282,9 +283,9 @@ func (h *Handler) updateUser(w http.ResponseWriter, r *http.Request) {
 				"You cannot remove your own admin privileges.")
 			return
 		}
-		if req.Status != nil && *req.Status == "disabled" {
+		if req.Status != nil && *req.Status != "active" {
 			writeProblem(w, http.StatusBadRequest, "self_disable",
-				"You cannot disable your own account.")
+				"You cannot lock or disable your own account.")
 			return
 		}
 	}
@@ -353,7 +354,7 @@ func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// POST /admin/v1/users/{id}/lock: sets users.status = 'disabled'
+// POST /admin/v1/users/{id}/lock: sets users.status = 'locked'
 func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(r.PathValue("id"))
 	if !ok {
@@ -366,8 +367,8 @@ func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 			"You cannot lock your own account.")
 		return
 	}
-	// UpdateUser signs a disabled user out everywhere in the same transaction
-	status := "disabled"
+	// UpdateUser signs a locked user out everywhere in the same transaction
+	status := "locked"
 	u, err := h.store.UpdateUser(r.Context(), postgres.UpdateUserParams{
 		ID: id, Status: &status,
 	})
@@ -388,7 +389,7 @@ func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toUserDTO(u))
 }
 
-// POST /admin/v1/users/{id}/unlock: re-enables a disabled account
+// POST /admin/v1/users/{id}/unlock: re-enables a locked or disabled account
 func (h *Handler) unlockUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(r.PathValue("id"))
 	if !ok {
