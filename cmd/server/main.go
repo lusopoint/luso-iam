@@ -461,6 +461,7 @@ func run() error {
 	handler := middleware.Chain(mux,
 		middleware.RequestID,
 		middleware.Recovery(logger),
+		middleware.RealIP(trustedProxies),
 		middleware.AccessLog(logger, trustedProxies),
 		middleware.SecurityHeaders(cfg.CookiesSecure()),
 		perRouteLimit,

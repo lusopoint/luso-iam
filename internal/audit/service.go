@@ -3,11 +3,13 @@ package audit
 import (
 	"context"
 	"encoding/json"
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/lusopoint/lusoiam/internal/store/postgres"
 	"log/slog"
 	"net/http"
-	"strings"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/lusopoint/lusoiam/internal/middleware"
+	"github.com/lusopoint/lusoiam/internal/store/postgres"
 )
 
 type Service struct {
@@ -106,28 +108,7 @@ func (s *Service) Log(ctx context.Context, e Event) {
 
 // svc.Log(ctx, audit.FromRequest(r, audit.Event{Type: ..., Target: ...}))
 func FromRequest(r *http.Request, e Event) Event {
-	e.IP = clientIP(r)
+	e.IP = middleware.ClientIP(r)
 	e.UserAgent = r.UserAgent()
 	return e
-}
-
-// clientIP returns the best guess at the originating IP. When the server runs behind Caddy or Traefik
-// X-Forwarded-For is the source of truth;
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		// XFF is "client, proxy1, proxy2", first hop is the real client.
-		if i := strings.IndexByte(xff, ','); i > 0 {
-			return strings.TrimSpace(xff[:i])
-		}
-		return strings.TrimSpace(xff)
-	}
-	if xr := r.Header.Get("X-Real-IP"); xr != "" {
-		return xr
-	}
-	// RemoteAddr is "host:port"; strip the port
-	addr := r.RemoteAddr
-	if i := strings.LastIndexByte(addr, ':'); i > 0 {
-		return addr[:i]
-	}
-	return addr
 }

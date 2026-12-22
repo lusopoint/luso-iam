@@ -10,9 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// host() gives the bare address, ip_address::text would add the mask ("/32")
 const sessionColumns = `
 	id, user_id, expires_at, last_seen_at,
-	ip_address::text, user_agent, created_at, revoked_at,
+	host(ip_address) AS ip_address, user_agent, created_at, revoked_at,
 	acr, amr
 `
 
