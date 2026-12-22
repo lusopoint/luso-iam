@@ -108,9 +108,11 @@ func (h *Handler) buildDiscovery() pkgoidc.DiscoveryDocument {
 		TokenEndpointAuthMethods:      []string{"client_secret_basic", "client_secret_post"},
 		CodeChallengeMethodsSupported: []string{"S256"},
 		ACRValuesSupported:            []string{"0", "1"},
-		AMRValuesSupported:            []string{"pwd", "mfa", "totp", "hwk", "swk"},
-		ClaimsParameterSupported:      false,
-		RequestParameterSupported:     false,
-		RequestURIParameterSupported:  false,
+		// how the user signed in: otp is an authenticator app, hwk and swk are
+		// passkeys, fed is another provider like Google
+		AMRValuesSupported:           []string{"pwd", "otp", "hwk", "swk", "mfa", "fed"},
+		ClaimsParameterSupported:     false,
+		RequestParameterSupported:    false,
+		RequestURIParameterSupported: false,
 	}
 }
