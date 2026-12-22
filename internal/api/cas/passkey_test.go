@@ -449,9 +449,7 @@ func TestLoginPage_OffersPasskey(t *testing.T) {
 	}
 }
 
-// an IPv6 client can sign in (its address used to keep the brackets and
-// fail the inet column with a 500), and a forged X-Forwarded-For from a peer
-// that isn't a trusted proxy lands in neither the session nor the audit log
+// an IPv6 client can sign in, and a fake X-Forwarded-For is not saved
 func TestLoginPOST_RecordsTheRealClientIP(t *testing.T) {
 	e := newEnv(t, true)
 	user := newUser(t)

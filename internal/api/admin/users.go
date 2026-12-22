@@ -266,7 +266,7 @@ func (h *Handler) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Status != nil {
 		switch *req.Status {
-		// the values the users table allows (0001_init)
+		// the only values the users table accepts
 		case "active", "locked", "disabled":
 		default:
 			writeProblem(w, http.StatusBadRequest, "invalid_status",
@@ -354,7 +354,7 @@ func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// POST /admin/v1/users/{id}/lock: sets users.status = 'locked'
+// POST /admin/v1/users/{id}/lock
 func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(r.PathValue("id"))
 	if !ok {
@@ -367,7 +367,7 @@ func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 			"You cannot lock your own account.")
 		return
 	}
-	// UpdateUser signs a locked user out everywhere in the same transaction
+	// UpdateUser also signs the user out everywhere
 	status := "locked"
 	u, err := h.store.UpdateUser(r.Context(), postgres.UpdateUserParams{
 		ID: id, Status: &status,
@@ -389,7 +389,7 @@ func (h *Handler) lockUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toUserDTO(u))
 }
 
-// POST /admin/v1/users/{id}/unlock: re-enables a locked or disabled account
+// POST /admin/v1/users/{id}/unlock, also enables a disabled account
 func (h *Handler) unlockUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(r.PathValue("id"))
 	if !ok {

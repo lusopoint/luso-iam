@@ -7,7 +7,7 @@ func TestHostAllowed(t *testing.T) {
 		pattern, url string
 		want         bool
 	}{
-		// registering https://app.example.com stores this
+		// what is saved for https://app.example.com
 		{"https://app.example.com%", "https://app.example.com", true},
 		{"https://app.example.com%", "https://app.example.com/cas?x=1", true},
 		{"https://app.example.com%", "https://app.example.com:8443/cas", true},
@@ -17,13 +17,13 @@ func TestHostAllowed(t *testing.T) {
 		{"https://app.example.com%", "https://app.example.com:x@evil.net/", false},
 		{"https://app.example.com%", `https://app.example.com\@evil.net/`, false},
 
-		// the slash (or an exact pattern) already ends the host
+		// no wildcard in the host
 		{"https://app.example.com/%", "https://app.example.com/a/b", true},
 		{"https://app.example.com/%", "https://app.example.com/100%", true},
 		{"https://app.example.com/cb", "https://app.example.com/cb", true},
 		{`https://app.example.com/my\_page`, "https://app.example.com/my_page", true},
 
-		// a wildcard in the host stays in the host
+		// a wildcard in the host
 		{"https://%.example.com/%", "https://a.example.com/x", true},
 		{"https://%.example.com/%", "https://a.b.example.com/x", true},
 		{"https://%.example.com/%", "https://evil.net/a.example.com/x", false},
@@ -41,7 +41,7 @@ func TestHostAllowed(t *testing.T) {
 		{"http://localhost:%", "http://localhost:x@evil.net/", false},
 		{"http://[::1]%", "http://[::1]:8080/x", true},
 
-		// deliberately open to every site, as before
+		// patterns that allow every site
 		{"%", "https://anything.example.net/x", true},
 		{"http%", "https://anything.example.net/x", true},
 		{"https://%", "https://anything.example.net/x", true},

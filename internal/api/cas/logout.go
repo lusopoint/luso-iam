@@ -26,10 +26,8 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, h.logoutDestination(r), http.StatusFound)
 }
 
-// logoutDestination is where to send the browser after sign-out: the
-// service= (or url=) given, but only when it is a registered CAS service or
-// an allowed proxy origin, so a trusted sign-out link can't land on any
-// site (an open redirect). Anything else goes to the sign-in page
+// logoutDestination returns where to go after sign-out: the service= or url=
+// value when we know that site, otherwise the sign-in page
 func (h *Handler) logoutDestination(r *http.Request) string {
 	dest := r.URL.Query().Get("service")
 	if dest == "" {

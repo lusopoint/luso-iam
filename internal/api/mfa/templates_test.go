@@ -17,9 +17,8 @@ func TestRenderedTemplateNamesResolve(t *testing.T) {
 	}
 }
 
-// the CSP blocks inline event handlers, so an onsubmit="confirm(...)" never
-// ran and one click removed a factor: every destructive form must carry
-// data-confirm, and the page must load the static script that asks
+// every form that removes something must ask first: it needs data-confirm, and
+// the page must load the script that shows the question
 func TestEnrollPage_ConfirmsDestructiveActions(t *testing.T) {
 	rec := httptest.NewRecorder()
 	renderTemplate(rec, "enroll.html", http.StatusOK, enrollData{
@@ -44,7 +43,7 @@ func TestEnrollPage_ConfirmsDestructiveActions(t *testing.T) {
 	}
 }
 
-// with no codes yet there is nothing to invalidate, so nothing to ask
+// without backup codes there is nothing to replace, so nothing to ask
 func TestEnrollPage_FirstBackupCodesNeedNoConfirmation(t *testing.T) {
 	rec := httptest.NewRecorder()
 	renderTemplate(rec, "enroll.html", http.StatusOK, enrollData{})
