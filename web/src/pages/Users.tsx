@@ -133,8 +133,8 @@ const Users = () => {
             >
               <option value="">Any</option>
               <option value="active">Active</option>
+              <option value="locked">Locked</option>
               <option value="disabled">Disabled</option>
-              <option value="pending">Pending</option>
             </Select>
           </div>
           <Button onClick={submitSearch} className="h-12 gap-2">
@@ -258,13 +258,7 @@ const Users = () => {
 
 export const StatusBadge = ({ status }: { status: string }) => (
   <Badge
-    status={
-      status === 'active'
-        ? 'operational'
-        : status === 'disabled'
-          ? 'critical'
-          : 'pending'
-    }
+    status={status === 'active' ? 'operational' : 'critical'}
     label={status}
   />
 )
