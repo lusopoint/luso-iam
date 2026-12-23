@@ -148,7 +148,7 @@ func guides() []Guide {
 				},
 				{
 					Title: "Put the server behind TLS",
-					Body:  "The server speaks HTTP. Terminate HTTPS in front. Use a reverse proxy (Caddy is the documented companion; Traefik also works) or a tunnel (for example, Cloudflare) that points at port 32773 on the host, which the Compose file publishes. Set BASE_URL to the public https URL. BASE_URL must match what the proxy serves. If Cloudflare is in front, turn off Rocket Loader and Email Obfuscation for the LusoIAM hostname. A Configuration Rule scoped to that hostname is enough. Both inject scripts without the page's CSP nonce. The browser blocks them, and the passkey buttons stop working.",
+					Body:  "The server speaks HTTP. Terminate HTTPS in front. Use a reverse proxy (Caddy is the documented companion; Traefik also works) or a tunnel (for example, Cloudflare) that points at port 32773 on the host, which the Compose file publishes. Use a firewall so that only the proxy can reach that port. Set BASE_URL to the public https URL. BASE_URL must match what the proxy serves. If Cloudflare is in front, turn off Rocket Loader and Email Obfuscation for the LusoIAM hostname. A Configuration Rule scoped to that hostname is enough. Both inject scripts without the page's CSP nonce. The browser blocks them, and the passkey buttons stop working.",
 				},
 				{
 					Title: "Start the stack",
@@ -360,7 +360,7 @@ func envGroups() []EnvGroup {
 			Intro: "The cookie scope, and which proxies the server trusts for the client IP.",
 			Vars: []EnvVar{
 				{Name: "SESSION_COOKIE_DOMAIN", Desc: "Overrides the Domain attribute of the session cookie. Start the value with a dot to cover all subdomains (for example, .example.com).", When: "Set it only for the reverse-proxy companion, so one cookie works across subdomains. Leave it unset for a single host. A wrong value silently breaks sessions."},
-				{Name: "TRUSTED_PROXIES", Desc: "A CIDR allow-list of proxy IP ranges. The server trusts X-Forwarded-For from these ranges only.", When: "Set it when a proxy or load balancer sits in front. Leave it unset when the server faces the internet directly, so no client can spoof its IP."},
+				{Name: "TRUSTED_PROXIES", Desc: "A CIDR allow-list of proxy IP ranges. The server trusts X-Forwarded-For from these ranges only. Compose sets the private Docker range when you leave it empty.", When: "Set it when a proxy or load balancer sits in front. Leave it unset when the server faces the internet directly, so no client can spoof its IP."},
 			},
 		},
 		{
