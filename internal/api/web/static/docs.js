@@ -264,6 +264,12 @@
     if (!link) return
     setMenu(false)
     clearSearch()
+    // "Skip to the content" stays on the same topic
+    if (link.hash === '#content') {
+      e.preventDefault()
+      byId('content').focus()
+      return
+    }
     if (link.hash === location.hash) {
       e.preventDefault()
       show(true)

@@ -148,13 +148,10 @@ func (s *Service) Validate(ctx context.Context, ticketID, serviceURL string) (*V
 		return nil, ErrInvalidTicket
 	}
 
+	// without the service we don't know which attributes the app may see
 	svc, err := s.findService(ctx, t.ServiceURL)
 	if err != nil {
-		// A ticket exists for this URL, so a service entry must have
-		// matched at issue time. If we can't find one now (e.g. it was
-		// deleted in between) we still allow the validation but return
-		// no attribute policy.
-		svc = nil
+		return nil, err
 	}
 
 	return &ValidationResult{

@@ -322,6 +322,28 @@ func TestValidate_ExpiredTicketRejected(t *testing.T) {
 	}
 }
 
+// a ticket is refused when its URL matches no service anymore, for example one
+// issued before an upgrade for a host that is no longer accepted
+func TestValidate_UnregisteredServiceRejected(t *testing.T) {
+	host := uniqueName("app") + ".example.com"
+	newTestCASService(t, "https://"+host+"*")
+	sess := newTestSession(t, newTestUser(t).ID)
+	svc := New(sharedStore)
+
+	for _, serviceURL := range []string{
+		"https://" + host + ".evil.net/",
+		"https://" + uniqueName("deleted") + ".example.com/",
+	} {
+		ticket, err := svc.IssueServiceTicket(context.Background(), sess.ID, serviceURL, false)
+		if err != nil {
+			t.Fatalf("IssueServiceTicket: %v", err)
+		}
+		if _, err := svc.Validate(context.Background(), ticket, serviceURL); !errors.Is(err, ErrUnauthorizedService) {
+			t.Errorf("Validate(%s) = %v, want ErrUnauthorizedService", serviceURL, err)
+		}
+	}
+}
+
 // --- PatternToLike / normalizeServiceURL (pure, no DB) -------------------
 
 func TestPatternToLike(t *testing.T) {

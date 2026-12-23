@@ -107,9 +107,8 @@
 
   <h3 id="people-admin">Make someone an administrator</h3>
   <p>Turn on <b>Grant admin privileges</b> when you create the user. For an
-  account that already exists, run this from a copy of the repository, with
-  <code>DATABASE_URL</code> set:</p>
-  <figure class="code"><figcaption>terminal</figcaption><pre><code>make grant-admin email=person@example.com</code></pre></figure>
+  account that already exists, open the person in <b>Users</b> and choose
+  <b>Make admin</b>.</p>
 </section>
 
 <section class="page" id="mfa">
@@ -244,16 +243,24 @@ OIDC_OKTA_DISPLAY_NAME=Okta</code></pre></figure>
   <a href="#env-signing-key-path"><code>SIGNING_KEY_PATH</code></a> must point
   to a folder of <code>*.pem</code> files. The file whose name sorts last
   signs new tokens; the others still verify old ones. The default Compose file
-  uses a single file, so change the path and the volume first.</p>
+  uses a single file, so do steps 1 and 2 the first time.</p>
   <ol>
-    <li>Put the current key in the folder and name it
-    <code>0000-signing.pem</code>. Don't keep the name
-    <code>signing.pem</code>: it sorts after the new files, so the server would
-    go on signing with the old key.</li>
-    <li>Add a new key: <code>make rotate-key dir=/path/to/keys</code>. Its name
-    starts with today's date.</li>
-    <li>Restart the server. <b>Signing keys</b> in the admin console shows the
-    new key as primary.</li>
+    <li>In <code>docker-compose.yml</code>, set
+    <code>SIGNING_KEY_PATH: /etc/iam/signing</code> and change the volume to
+    <code>./signing:/etc/iam/signing:ro</code>.</li>
+    <li>Rename the current key to <code>signing/0000-signing.pem</code>. The
+    name <code>signing.pem</code> sorts after the new files, so the server
+    would go on signing with the old key.</li>
+    <li>Create the new key. The server runs as user 65532 and must be able to
+    read it, or it skips the file and keeps the old key:
+      <figure class="code"><figcaption>terminal</figcaption><pre><code>KEY=signing/$(date -u +%Y%m%dT%H%M%SZ)-signing.pem
+openssl genrsa -out $KEY 2048
+sudo chown 65532:65532 $KEY
+sudo chmod 600 $KEY</code></pre></figure>
+    </li>
+    <li>Restart with <code>docker compose up -d --force-recreate iam</code>,
+    then check that <b>Signing keys</b> in the admin console shows the new key
+    as primary.</li>
     <li>Wait until old tokens expire. That is one hour, unless you gave a
     client a longer time.</li>
     <li>Delete the old key and restart again.</li>
@@ -261,7 +268,8 @@ OIDC_OKTA_DISPLAY_NAME=Okta</code></pre></figure>
 
   <h3 id="operations-audit">Trim the audit log</h3>
   <p>The log is stored by month. This removes every month before the one you
-  give. Try it with <code>dry_run=1</code> first.</p>
-  <figure class="code"><figcaption>terminal</figcaption><pre><code>make audit-prune before=2026-01 dry_run=1</code></pre></figure>
+  give. With <code>-dry-run</code> it only lists them; remove that to delete
+  them.</p>
+  <figure class="code"><figcaption>terminal</figcaption><pre><code>docker compose exec iam /audit-prune -before 2026-01 -dry-run</code></pre></figure>
 </section>
 {{ end }}
